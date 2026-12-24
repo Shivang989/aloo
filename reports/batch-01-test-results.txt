@@ -1,0 +1,30 @@
+=== BATCH 1 LIVE VERIFICATION (2026-12-24T10:59:32Z) ===
+--- 1. Real PostgreSQL Advisory Lock Test ---
+(node:9374) Warning: SECURITY WARNING: The SSL modes 'prefer', 'require', and 'verify-ca' are treated as aliases for 'verify-full'.
+In the next major version (pg-connection-string v3.0.0 and pg v9.0.0), these modes will adopt standard libpq semantics, which have weaker security guarantees.
+
+To prepare for this change:
+- If you want the current behavior, explicitly use 'sslmode=verify-full'
+- If you want libpq compatibility now, use 'uselibpqcompat=true&sslmode=require'
+
+See https://www.postgresql.org/docs/current/libpq-ssl.html for libpq SSL mode definitions.
+(Use `node --trace-warnings ...` to show where the warning was created)
+lock_first: true lock_second_blocked: false
+--- 2. Simulated aloo_ops + Redis Outage (/readyz) ---
+(node:9482) Warning: SECURITY WARNING: The SSL modes 'prefer', 'require', and 'verify-ca' are treated as aliases for 'verify-full'.
+In the next major version (pg-connection-string v3.0.0 and pg v9.0.0), these modes will adopt standard libpq semantics, which have weaker security guarantees.
+
+To prepare for this change:
+- If you want the current behavior, explicitly use 'sslmode=verify-full'
+- If you want libpq compatibility now, use 'uselibpqcompat=true&sslmode=require'
+
+See https://www.postgresql.org/docs/current/libpq-ssl.html for libpq SSL mode definitions.
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"ts":"2026-12-24T10:59:41.502Z","level":"warn","event":"db_probe_failed","db":"aloo_ops","error":{"name":"Error","message":"connect ECONNREFUSED 127.0.0.1:59999","code":"ECONNREFUSED"}}
+{"ts":"2026-12-24T10:59:41.505Z","level":"warn","event":"ops_db_degraded_on_startup","reason":"aloo_ops unavailable; running in degraded mode with core economy active"}
+Redis runtime error: connect ECONNREFUSED 127.0.0.1:59998
+Redis initialization failed (falling back safely): Connection is closed.
+{"ts":"2026-12-24T10:59:41.538Z","level":"info","event":"health_server_listening","host":"127.0.0.1","port":3100}
+READYZ_STATUS: 200
+READYZ_BODY: {"ok":true,"mode":"degraded","bot":"Aloo","node":"v24.23.0","uptimeSec":1,"dependencies":{"aloo_core":"connected","aloo_ops":"degraded","redis":"disconnected"},"capabilities":{"economyAndBattle":true,"broadcasts":false,"forceJoin":false,"rateLimiter":"memory_fallback"},"circuits":{"aloo_core":{"name":"aloo_core","state":"CLOSED","consecutiveFailures":0,"activeHalfOpenProbes":0,"halfOpenSuccesses":0,"lastFailureAt":null,"lastError":null},"aloo_ops":{"name":"aloo_ops","state":"CLOSED","consecutiveFailures":1,"activeHalfOpenProbes":0,"halfOpenSuccesses":0,"lastFailureAt":1798109981496,"lastError":"connect ECONNREFUSED 127.0.0.1:59999"}}}
+lock_first: true lock_second_blocked: true

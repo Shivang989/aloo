@@ -1,50 +1,62 @@
-import http from "http";
 import dotenv from "dotenv";
 import { loadRuntimeEnv, RuntimeEnv } from "./types/environment";
-import { initDatabases, checkDatabaseHealth, closeDatabases } from "./database/index";
+import {
+  initDatabases,
+  checkDatabaseHealth,
+  closeDatabases,
+  isOpsAvailable,
+  getResilienceSnapshots,
+} from "./database/index";
+import { getRedisStatus } from "./database/clients/redis";
+import { getRateLimiterMode } from "./database/cache";
 import { callTelegram } from "./telegram/client";
 import { TelegramUpdate } from "./telegram/types";
 import { routeTelegramUpdate } from "./bot/update-router";
 import { startBroadcastWorker, stopBroadcastWorker } from "./workers/broadcast-worker";
+import { startHealthServer, HealthReport } from "./observability/health-server";
+import { logger } from "./observability/logger";
 
 dotenv.config();
 
 let pollingActive = true;
 
-function startHealthServer(port: number): http.Server {
-  const server = http.createServer(async (req, res) => {
-    if (req.url === "/health" || req.url === "/") {
-      const dbHealth = await checkDatabaseHealth();
-      const healthy = dbHealth.core && dbHealth.ops;
-      res.writeHead(healthy ? 200 : 503, { "Content-Type": "application/json" });
-      res.end(
-        JSON.stringify({
-          ok: healthy,
-          bot: "Aloo",
-          databases: {
-            aloo_core: dbHealth.core ? "connected" : "disconnected",
-            aloo_ops: dbHealth.ops ? "connected" : "disconnected",
-            redis: dbHealth.redis,
-          },
-          node: process.version,
-        })
-      );
-      return;
-    }
-    res.writeHead(404, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: false, error: "Not Found" }));
-  });
+async function buildHealthReport(): Promise<HealthReport> {
+  const dbHealth = await checkDatabaseHealth();
+  const coreOk = dbHealth.core;
+  const opsOk = dbHealth.ops;
+  const redisStatus = dbHealth.redis;
+  const rateLimiter = getRateLimiterMode();
 
-  server.listen(port, "127.0.0.1", () => {
-    console.log(`Health server listening on 127.0.0.1:${port}`);
-  });
+  const mode: HealthReport["mode"] = !coreOk
+    ? "unavailable"
+    : opsOk && redisStatus !== "disconnected"
+      ? "healthy"
+      : "degraded";
 
-  return server;
+  return {
+    ok: coreOk,
+    mode,
+    bot: "Aloo",
+    node: process.version,
+    uptimeSec: Math.floor(process.uptime()),
+    dependencies: {
+      aloo_core: coreOk ? "connected" : "unavailable",
+      aloo_ops: opsOk ? "connected" : "degraded",
+      redis: redisStatus,
+    },
+    capabilities: {
+      economyAndBattle: coreOk,
+      broadcasts: coreOk && opsOk,
+      forceJoin: coreOk && opsOk,
+      rateLimiter,
+    },
+    circuits: getResilienceSnapshots(),
+  };
 }
 
 async function startTelegramPolling(env: RuntimeEnv): Promise<void> {
   await callTelegram(env.BOT_TOKEN, "deleteWebhook", { drop_pending_updates: false });
-  console.log("Telegram long polling started.");
+  logger.info("telegram_polling_started");
 
   let offset = 0;
 
@@ -65,16 +77,17 @@ async function startTelegramPolling(env: RuntimeEnv): Promise<void> {
       if (res.ok && Array.isArray(res.result)) {
         for (const update of res.result) {
           offset = Math.max(offset, update.update_id + 1);
+          const corrId = `upd_${update.update_id}`;
           routeTelegramUpdate(update, env).catch((err) => {
-            console.error(`Error routing update ${update.update_id}:`, err);
+            logger.error("update_routing_failed", { error: err }, corrId);
           });
         }
       } else if (!res.ok) {
-        console.error("getUpdates API error:", res.description);
+        logger.error("telegram_get_updates_error", { description: res.description });
         await new Promise((resolve) => setTimeout(resolve, 2000));
       }
     } catch (err) {
-      console.error("Polling loop exception:", err);
+      logger.error("telegram_polling_exception", { error: err });
       await new Promise((resolve) => setTimeout(resolve, 2000));
     }
   }
@@ -82,33 +95,45 @@ async function startTelegramPolling(env: RuntimeEnv): Promise<void> {
 
 async function main(): Promise<void> {
   const env = loadRuntimeEnv();
-  await initDatabases(env);
-  const health = await checkDatabaseHealth();
-  console.log(
-    `Databases ready — aloo_core: ${health.core ? "connected" : "error"}, aloo_ops: ${
-      health.ops ? "connected" : "error"
-    }, redis: ${health.redis}`
-  );
+  const dbInit = await initDatabases(env);
 
-  const healthServer = startHealthServer(env.HEALTH_PORT);
-  startBroadcastWorker(env.BOT_TOKEN);
+  logger.info("databases_initialized", {
+    aloo_core: dbInit.coreConnected ? "connected" : "unavailable",
+    aloo_ops: dbInit.opsConnected ? "connected" : "degraded",
+    redis: getRedisStatus(),
+    degraded: dbInit.degraded,
+  });
 
-  const shutdown = async () => {
-    console.log("Shutting down Aloo Bot gracefully...");
+  const healthCtrl = startHealthServer(env.HEALTH_PORT, buildHealthReport);
+
+  if (isOpsAvailable()) {
+    startBroadcastWorker(env.BOT_TOKEN);
+  } else {
+    logger.warn("broadcast_worker_deferred", {
+      reason: "aloo_ops unavailable; skipping broadcast worker startup",
+    });
+  }
+
+  let shuttingDown = false;
+  const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info("shutdown_started", { signal });
     pollingActive = false;
     stopBroadcastWorker();
-    healthServer.close();
+    await healthCtrl.close();
     await closeDatabases();
+    logger.info("shutdown_completed", { signal });
     process.exit(0);
   };
 
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
 
   await startTelegramPolling(env);
 }
 
 main().catch((err) => {
-  console.error("Fatal startup failure:", err);
+  logger.error("fatal_startup_failure", { error: err });
   process.exit(1);
 });

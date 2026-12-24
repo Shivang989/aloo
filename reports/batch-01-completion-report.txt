@@ -1,0 +1,28 @@
+ALOO Batch 1 — Completion Report
+Date: 2026-12-24
+Status: Completed
+
+Changes:
+- src/observability/logger.ts: Structured JSON logger; protects reserved fields (ts, level, event); redacts secrets, connection-string passwords, bot tokens, and sensitive IDs in nested objects/errors.
+- src/resilience/circuit-breaker.ts: CircuitBreaker (CLOSED/OPEN/HALF_OPEN) with bounded HALF_OPEN probes; retrySafeOperation with timeout, AbortSignal, and explicit safe-retry predicate (never retries quota/53000 or ambiguous writes).
+- src/database/migration-lock.ts: Upgraded to transaction-scoped pg_try_advisory_xact_lock for safety on both direct Postgres and transaction poolers (e.g. PgBouncer/Neon pooler).
+- src/observability/health-server.ts: Separate /livez and capability-aware /readyz endpoints with error handling and graceful close().
+- src/database/index.ts: Non-fatal degraded startup when aloo_ops or Redis is unavailable; circuit breaker wrapping for core/ops probes.
+- src/database/cache.ts: Redis circuit breaker with in-memory fallback; restored worker lease/wake exports for backward compatibility.
+- scripts/migrate.ts: Integrated transaction-scoped advisory locks per DB on dedicated client.
+- src/index.ts: Wired degraded startup, /livez + /readyz server, correlation IDs, deferred broadcast worker when aloo_ops is down, and graceful shutdown.
+- tests/unit/batch1-resilience.spec.ts: Unit and failure-simulation tests.
+
+Validation:
+- npm run build: Passed (tsc)
+- npm test: Passed (14/14 files, 54/54 tests)
+- Real PostgreSQL advisory lock: lock_first: true, lock_second_blocked: true
+- Simulated aloo_ops + Redis outage: READYZ 200, mode=degraded, aloo_core=connected, aloo_ops=degraded, redis=disconnected, economyAndBattle=true, broadcasts=false, forceJoin=false, rateLimiter=memory_fallback
+
+Artifacts:
+- reports/batch-01-test-results.txt
+- reports/batch-01-completion-report.txt
+
+Remaining Issues:
+- aloo_ops (OPS_DATABASE_URL) still requires moving off the quota-exhausted Neon project (53000) to re-enable broadcasts and force-join in production.
+- pg-connection-string sslmode deprecation warning (non-blocking; append ?sslmode=verify-full to URLs when convenient).
