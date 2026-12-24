@@ -1,0 +1,23 @@
+ALOO Batch 4 — Completion Report
+Date: 2026-12-24
+Status: Completed (unit-tested; R2 secrets and live restore drill pending)
+
+Changes:
+- scripts/backup-postgres.sh: Bash backup script using pg_dump --format=custom, optional AES-256 gpg encryption, SHA-256 checksums, and optional Cloudflare R2/S3 upload.
+- src/database/backup-verify.ts: Ledger invariant evaluator and live restored-DB verification helper (user count, tx count, negative balances, dead-letter count).
+- .github/workflows/backup-and-verify.yml: Scheduled nightly backup workflow (02:00 UTC) plus manual workflow_dispatch.
+- docs/recovery-runbook.md: Restore procedure, RPO/RTO targets, and backup vs. archive retention separation.
+- tests/unit/batch4-backup-verify.spec.ts: Unit tests for ledger invariant checks.
+
+Validation:
+- npm run build: Passed (tsc)
+- npm test: Passed (17/17 files, 61/61 tests)
+
+Artifacts:
+- reports/batch-04-test-results.txt
+- reports/batch-04-completion-report.txt
+
+Remaining Issues:
+- Configure R2 secrets (R2_BUCKET_URI, R2_ENDPOINT_URL, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, BACKUP_GPG_PASSPHRASE) in GitHub Actions to enable automated nightly uploads.
+- Perform a real restore verification drill once R2 is connected.
+- Next step: Batch 5 (Prometheus /metrics endpoint, lightweight monitoring/alerts, and load-test harness).
