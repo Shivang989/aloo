@@ -13,6 +13,7 @@ import { callTelegram } from "./telegram/client";
 import { TelegramUpdate } from "./telegram/types";
 import { routeTelegramUpdate } from "./bot/update-router";
 import { startBroadcastWorker, stopBroadcastWorker } from "./workers/broadcast-worker";
+import { startOutboxWorker, stopOutboxWorker } from "./workers/outbox-worker";
 import { startHealthServer, HealthReport } from "./observability/health-server";
 import { logger } from "./observability/logger";
 
@@ -106,6 +107,8 @@ async function main(): Promise<void> {
 
   const healthCtrl = startHealthServer(env.HEALTH_PORT, buildHealthReport);
 
+  startOutboxWorker();
+
   if (isOpsAvailable()) {
     startBroadcastWorker(env.BOT_TOKEN);
   } else {
@@ -120,6 +123,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
     logger.info("shutdown_started", { signal });
     pollingActive = false;
+    stopOutboxWorker();
     stopBroadcastWorker();
     await healthCtrl.close();
     await closeDatabases();

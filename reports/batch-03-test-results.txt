@@ -1,0 +1,34 @@
+npm notice run aloo@2.0.0 test
+npm notice run vitest run
+
+ RUN  v2.1.9 /data/data/com.termux/files/home/aloo
+
+stdout | tests/unit/batch1-resilience.spec.ts > Batch 1: Resilience, Locking & Observability > serves /livez and degraded /readyz and closes cleanly
+{"ts":"2026-12-24T11:11:22.758Z","level":"info","event":"health_server_listening","host":"127.0.0.1","port":39182}
+
+ ✓ tests/unit/batch1-resilience.spec.ts (5 tests) 174ms
+ ✓ tests/unit/gift-command.spec.ts (4 tests) 72ms
+ ✓ tests/unit/leaderboard-and-indian-units.spec.ts (3 tests) 54ms
+ ✓ tests/unit/market-shop.spec.ts (6 tests) 145ms
+ ✓ tests/unit/active-income-and-missions.spec.ts (4 tests) 134ms
+ ✓ tests/unit/passive-income-and-bank.spec.ts (5 tests) 196ms
+ ✓ tests/unit/admins-and-id.spec.ts (3 tests) 19ms
+stderr | tests/unit/batch3-outbox-worker-dlq.spec.ts > Batch 3: Durable Outbox Worker & DLQ Commands > processes registered events, retries failing events, and never discards unhandled types
+{"ts":"2026-12-24T11:11:26.223Z","level":"warn","event":"outbox_event_failed","eventId":2,"eventType":"economy.fail","attempts":5,"error":{"name":"Error","message":"boom"}}
+{"ts":"2026-12-24T11:11:26.227Z","level":"warn","event":"outbox_unhandled_event","eventId":3,"eventType":"unknown.type","attempts":1}
+
+ ✓ tests/unit/batch3-outbox-worker-dlq.spec.ts (2 tests) 29ms
+ ✓ tests/unit/gender-and-transfer.spec.ts (5 tests) 72ms
+ ✓ tests/unit/batch2-outbox-and-cache.spec.ts (3 tests) 20ms
+ ✓ tests/unit/feature-updates-v3.spec.ts (5 tests) 40ms
+ ✓ tests/unit/dm-menu-and-ui.spec.ts (3 tests) 31ms
+ ✓ tests/unit/redis-cache-and-ratelimit.spec.ts (3 tests) 32ms
+ ✓ tests/integration/update-routing.spec.ts (2 tests) 25ms
+ ✓ tests/unit/economy-foundation.spec.ts (2 tests) 20ms
+ ✓ tests/unit/economy-and-battle.spec.ts (4 tests) 24ms
+
+ Test Files  16 passed (16)
+      Tests  59 passed (59)
+   Start at  16:41:20
+   Duration  7.71s (transform 5.42s, setup 0ms, collect 18.71s, tests 1.09s, environment 18ms, prepare 7.19s)
+

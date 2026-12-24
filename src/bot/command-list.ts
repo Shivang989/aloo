@@ -35,6 +35,7 @@ import { adminTitleHandlers } from "../features/group-admin/admin-title";
 import { adminListHandlers } from "../features/group-admin/admin-list";
 import { dmMenuHandlers } from "../features/dm-menu/menu-command";
 import { broadcastHandlers } from "../features/broadcast/commands";
+import { dlqHandlers } from "../features/ops/dlq-commands";
 import { forceJoinHandlers } from "../features/force-join/commands";
 import { helpHandlers } from "../features/help/help-command";
 
@@ -75,6 +76,7 @@ export const COMMAND_REGISTRY: Record<string, CommandHandler> = {
   ...adminListHandlers,
   ...dmMenuHandlers,
   ...broadcastHandlers,
+  ...dlqHandlers,
   ...forceJoinHandlers,
   ...helpHandlers,
 };

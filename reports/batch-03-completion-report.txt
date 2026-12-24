@@ -1,0 +1,24 @@
+ALOO Batch 3 — Completion Report
+Date: 2026-12-24
+Status: Completed (unit-tested; live migration pending)
+
+Changes:
+- src/database/outbox.ts: Added getOutboxStats, listDeadLetterEvents, and replayDeadLetterEvent.
+- src/workers/outbox-worker.ts: Added durable outbox consumer with lease/wake isolation, handler registry, retry/backoff integration, and non-silent handling for unregistered event types.
+- src/features/ops/dlq-commands.ts: Added owner-only /dlq status/inspection and /dlq_replay <id> commands.
+- src/bot/command-list.ts: Registered dlqHandlers.
+- src/index.ts: Wired startOutboxWorker() and graceful stopOutboxWorker().
+- tests/unit/batch3-outbox-worker-dlq.spec.ts: Unit tests for batch processing, retries, unhandled events, and owner-only DLQ commands.
+
+Validation:
+- npm run build: Passed (tsc)
+- npm test: Passed (16/16 files, 59/59 tests)
+- Patch checks: command-list: patched, index.ts: patched
+
+Artifacts:
+- reports/batch-03-test-results.txt
+- reports/batch-03-completion-report.txt
+
+Remaining Issues:
+- Apply migrations/core/0005-outbox-events.sql to live aloo_core (via npm run migrate once OPS_DATABASE_URL is moved off the quota-exhausted Neon project).
+- Next step: Batch 4 (automated backups to R2/object storage, restore verification, and recovery runbook).

@@ -105,3 +105,63 @@ export async function markOutboxFailed(
     [eventId, now + backoffSec, safeErr]
   );
 }
+
+export interface OutboxStats {
+  pending: number;
+  processing: number;
+  processed: number;
+  failed: number;
+  dead_letter: number;
+}
+
+export async function getOutboxStats(): Promise<OutboxStats> {
+  const res = await getCoreDb().query(
+    `SELECT status, COUNT(*)::int AS cnt
+     FROM outbox_events
+     GROUP BY status`
+  );
+  const stats: OutboxStats = {
+    pending: 0,
+    processing: 0,
+    processed: 0,
+    failed: 0,
+    dead_letter: 0,
+  };
+  for (const row of res.rows) {
+    const key = row.status as keyof OutboxStats;
+    if (key in stats) {
+      stats[key] = Number(row.cnt ?? 0);
+    }
+  }
+  return stats;
+}
+
+export async function listDeadLetterEvents(
+  limit: number = 10
+): Promise<OutboxEventRecord[]> {
+  const res = await getCoreDb().query(
+    `SELECT *
+     FROM outbox_events
+     WHERE status = 'dead_letter'
+     ORDER BY id DESC
+     LIMIT $1`,
+    [Math.max(1, Math.min(limit, 50))]
+  );
+  return res.rows as OutboxEventRecord[];
+}
+
+export async function replayDeadLetterEvent(eventId: number): Promise<boolean> {
+  const now = Math.floor(Date.now() / 1000);
+  const res = await getCoreDb().query(
+    `UPDATE outbox_events
+     SET status = 'pending',
+         attempts = 0,
+         next_attempt_at = $2,
+         last_error = NULL
+     WHERE id = $1
+       AND status = 'dead_letter'
+     RETURNING id`,
+    [eventId, now]
+  );
+  return res.rows.length > 0;
+}
