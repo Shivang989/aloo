@@ -1,0 +1,29 @@
+npm notice run aloo@2.0.0 test
+npm notice run vitest run
+
+ RUN  v2.1.9 /data/data/com.termux/files/home/aloo
+
+stdout | tests/unit/batch1-resilience.spec.ts > Batch 1: Resilience, Locking & Observability > serves /livez and degraded /readyz and closes cleanly
+{"ts":"2026-12-24T11:08:33.464Z","level":"info","event":"health_server_listening","host":"127.0.0.1","port":39182}
+
+ ✓ tests/unit/batch1-resilience.spec.ts (5 tests) 322ms
+ ✓ tests/unit/gift-command.spec.ts (4 tests) 80ms
+ ✓ tests/unit/leaderboard-and-indian-units.spec.ts (3 tests) 73ms
+ ✓ tests/unit/active-income-and-missions.spec.ts (4 tests) 78ms
+ ✓ tests/unit/market-shop.spec.ts (6 tests) 207ms
+ ✓ tests/unit/admins-and-id.spec.ts (3 tests) 51ms
+ ✓ tests/unit/passive-income-and-bank.spec.ts (5 tests) 39ms
+ ✓ tests/unit/dm-menu-and-ui.spec.ts (3 tests) 61ms
+ ✓ tests/unit/gender-and-transfer.spec.ts (5 tests) 121ms
+ ✓ tests/unit/feature-updates-v3.spec.ts (5 tests) 114ms
+ ✓ tests/unit/batch2-outbox-and-cache.spec.ts (3 tests) 91ms
+ ✓ tests/integration/update-routing.spec.ts (2 tests) 71ms
+ ✓ tests/unit/redis-cache-and-ratelimit.spec.ts (3 tests) 24ms
+ ✓ tests/unit/economy-and-battle.spec.ts (4 tests) 70ms
+ ✓ tests/unit/economy-foundation.spec.ts (2 tests) 14ms
+
+ Test Files  15 passed (15)
+      Tests  57 passed (57)
+   Start at  16:38:31
+   Duration  6.50s (transform 4.05s, setup 0ms, collect 15.53s, tests 1.42s, environment 15ms, prepare 5.25s)
+

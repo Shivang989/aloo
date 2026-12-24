@@ -5,6 +5,7 @@ import { getTopPlayers, syncUserFirstName } from "../../database/users";
 import { getTopWealthLeaderboard } from "../../database/investments-and-bank";
 import { getChat, getChatMember } from "../../telegram/chats";
 import { escapeHtml } from "../../ui/fancy-text";
+import { cacheGetJson, cacheSetJson } from "../../database/cache";
 import {
   answerCallbackQuery,
   editMessageText,
@@ -206,10 +207,20 @@ export function renderLeaderboardMessage(
   return { text, replyMarkup };
 }
 
+const LEADERBOARD_CACHE_TTL_SEC = 45;
+
 export async function buildWorldRichestView(
   env: RuntimeEnv,
   chatId?: number
 ): Promise<{ text: string; replyMarkup: { inline_keyboard: any[][] } }> {
+  const cacheKey = "lb:view:richest:v1";
+  const cached = await cacheGetJson<{ text: string; replyMarkup: { inline_keyboard: any[][] } }>(
+    cacheKey
+  );
+  if (cached && cached.text && cached.replyMarkup) {
+    return cached;
+  }
+
   const topPlayers = await getTopPlayers(5);
   const entries: LeaderboardEntry[] = await Promise.all(
     topPlayers.map(async (p) => ({
@@ -218,13 +229,23 @@ export async function buildWorldRichestView(
       amount: p.balance ?? 0,
     }))
   );
-  return renderLeaderboardMessage("richest", entries);
+  const view = renderLeaderboardMessage("richest", entries);
+  await cacheSetJson(cacheKey, view, LEADERBOARD_CACHE_TTL_SEC);
+  return view;
 }
 
 export async function buildWorldNetWorthView(
   env: RuntimeEnv,
   chatId?: number
 ): Promise<{ text: string; replyMarkup: { inline_keyboard: any[][] } }> {
+  const cacheKey = "lb:view:networth:v1";
+  const cached = await cacheGetJson<{ text: string; replyMarkup: { inline_keyboard: any[][] } }>(
+    cacheKey
+  );
+  if (cached && cached.text && cached.replyMarkup) {
+    return cached;
+  }
+
   const topNetWorth = await getTopWealthLeaderboard(5);
   const entries: LeaderboardEntry[] = await Promise.all(
     topNetWorth.map(async (p) => ({
@@ -233,7 +254,9 @@ export async function buildWorldNetWorthView(
       amount: p.net_worth ?? 0,
     }))
   );
-  return renderLeaderboardMessage("networth", entries);
+  const view = renderLeaderboardMessage("networth", entries);
+  await cacheSetJson(cacheKey, view, LEADERBOARD_CACHE_TTL_SEC);
+  return view;
 }
 
 export async function handleLeaderboardCallback(

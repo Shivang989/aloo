@@ -4,6 +4,8 @@ import { TelegramUpdate } from "../telegram/types";
 import { answerCallbackQuery, sendMessage } from "../telegram/messages";
 import { ensureUserExists, syncUserFirstName } from "../database/users";
 import { checkRateLimit } from "../database/cache";
+import { isOpsAvailable } from "../database/index";
+import { logger } from "../observability/logger";
 import { handleGroupWelcome } from "../features/start/group-welcome";
 import { handleSafeCallback } from "../features/money/protection";
 import { handleMarketCallback } from "../features/money/market";
@@ -96,7 +98,11 @@ export async function routeTelegramUpdate(
   const userId = message.from.id;
 
   // 5. Track chat & user in aloo_ops for broadcasts
-  await trackIncomingTraffic(message.chat, message.from);
+  if (isOpsAvailable()) {
+    void trackIncomingTraffic(message.chat, message.from).catch((err) => {
+      logger.warn("traffic_tracking_skipped", { error: err });
+    });
+  }
 
   // 6. Ensure user exists in aloo_core & keep first_name synced
   await ensureUserExists(userId, message.from.first_name);

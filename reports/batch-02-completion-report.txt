@@ -1,0 +1,22 @@
+ALOO Batch 2 — Completion Report
+Date: 2026-12-24
+Status: Completed (unit-tested; DB migration pending live run)
+
+Changes:
+- migrations/core/0005-outbox-events.sql: Added transactional outbox_events table with status CHECK constraint and partial index for pending/failed rows.
+- src/database/outbox.ts: Added idempotent enqueueOutboxEvent, FOR UPDATE SKIP LOCKED claimPendingOutboxEvents, markOutboxProcessed, and markOutboxFailed (exponential backoff + dead_letter transition).
+- src/features/stats/leaderboard.ts: Added 45s fail-open caching for /top (lb:view:richest:v1) and /net (lb:view:networth:v1) via cacheGetJson/cacheSetJson.
+- src/bot/update-router.ts: Made trackIncomingTraffic non-blocking and guarded it with isOpsAvailable() so degraded aloo_ops never slows or breaks core commands.
+- tests/unit/batch2-outbox-and-cache.spec.ts: Unit tests for idempotent enqueue, dead_letter transition, and leaderboard cache hit.
+
+Validation:
+- npm run build: Passed (tsc)
+- npm test: Passed (15/15 files, 57/57 tests)
+
+Artifacts:
+- reports/batch-02-test-results.txt
+- reports/batch-02-completion-report.txt
+
+Remaining Issues:
+- Run migrations/core/0005-outbox-events.sql against live aloo_core (via npm run migrate once OPS_DATABASE_URL is moved off the quota-exhausted Neon project).
+- Next step: Batch 3 (durable background worker / outbox consumer + dead-letter queue inspection/replay).
