@@ -53,12 +53,12 @@ EXIT_CODE=$?
 # Redact common secrets before writing to shared Downloads
 sed -E \
   -e 's#(postgres(ql)?://[^:/@[:space:]]+:)[^@[:space:]]+(@)#\1[REDACTED]\3#gI' \
-  -e 's#(rediss?://[^:/@[:space:]]*:)[^@[:space:]]+(@)#\1[REDACTED]\3#gI' \
+  -e 's#(rediss?://[^:/@[:space:]]*:)[^@[:space:]]+(@)#\1[REDACTED]\2#gI' \
   -e 's#(bot[0-9]+:[A-Za-z0-9_-]{10,})#[REDACTED_BOT_TOKEN]#g' \
   -e 's#((BOT_TOKEN|API_KEY|SECRET|PASSWORD|TOKEN|DATABASE_URL|REDIS_URL)=)[^[:space:]"'"'"']+#\1[REDACTED]#gI' \
-  "$TMPFILE" > "$OUTFILE"
+  "$TMPFILE" > "$OUTFILE" || { echo "Status: Failed (redaction failed)" >&2; rm -f "$OUTFILE"; exit 4; }
 
-if [[ ! -r "$OUTFILE" ]]; then
+if [[ ! -s "$OUTFILE" ]]; then
   echo "Status: Failed (report unreadable)" >&2
   echo "Exit Code: ${EXIT_CODE}" >&2
   exit "${EXIT_CODE:-1}"
