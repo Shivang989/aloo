@@ -30,7 +30,8 @@ export interface HealthServerController {
 
 export function startHealthServer(
   port: number,
-  getReport: () => Promise<HealthReport> | HealthReport
+  getReport: () => Promise<HealthReport> | HealthReport,
+  getMetrics?: () => Promise<string> | string
 ): HealthServerController {
   const server = http.createServer(async (req, res) => {
     const pathname = (req.url || "/").split("?")[0];
@@ -44,6 +45,19 @@ export function startHealthServer(
           uptimeSec: Math.floor(process.uptime()),
         })
       );
+      return;
+    }
+
+    if (pathname === "/metrics" && getMetrics) {
+      try {
+        const body = await getMetrics();
+        res.writeHead(200, { "Content-Type": "text/plain; version=0.0.4; charset=utf-8" });
+        res.end(body);
+      } catch (err) {
+        logger.error("metrics_render_failed", { error: err });
+        res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("# metrics unavailable\n");
+      }
       return;
     }
 

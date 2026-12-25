@@ -1,0 +1,39 @@
+npm notice run aloo@2.0.0 test
+npm notice run vitest run
+
+ RUN  v2.1.9 /data/data/com.termux/files/home/aloo
+
+stdout | tests/unit/batch1-resilience.spec.ts > Batch 1: Resilience, Locking & Observability > serves /livez and degraded /readyz and closes cleanly
+{"ts":"2026-12-25T10:15:22.476Z","level":"info","event":"health_server_listening","host":"127.0.0.1","port":39182}
+
+ ✓ tests/unit/batch1-resilience.spec.ts (5 tests) 168ms
+ ✓ tests/unit/gift-command.spec.ts (4 tests) 282ms
+ ✓ tests/unit/market-shop.spec.ts (6 tests) 160ms
+ ✓ tests/unit/active-income-and-missions.spec.ts (4 tests) 268ms
+ ✓ tests/unit/leaderboard-and-indian-units.spec.ts (3 tests) 72ms
+ ✓ tests/unit/admins-and-id.spec.ts (3 tests) 37ms
+ ✓ tests/unit/passive-income-and-bank.spec.ts (5 tests) 90ms
+stderr | tests/unit/batch3-outbox-worker-dlq.spec.ts > Batch 3: Durable Outbox Worker & DLQ Commands > processes registered events, retries failing events, and never discards unhandled types
+{"ts":"2026-12-25T10:15:27.584Z","level":"warn","event":"outbox_event_failed","eventId":2,"eventType":"economy.fail","attempts":5,"error":{"name":"Error","message":"boom"}}
+{"ts":"2026-12-25T10:15:27.599Z","level":"warn","event":"outbox_unhandled_event","eventId":3,"eventType":"unknown.type","attempts":1}
+
+ ✓ tests/unit/batch3-outbox-worker-dlq.spec.ts (2 tests) 90ms
+stdout | tests/unit/batch5-metrics.spec.ts > Batch 5: Prometheus Metrics & Load-Test Endpoint > serves /metrics in Prometheus text format and closes cleanly
+{"ts":"2026-12-25T10:15:27.908Z","level":"info","event":"health_server_listening","host":"127.0.0.1","port":39185}
+
+ ✓ tests/unit/batch5-metrics.spec.ts (2 tests) 237ms
+ ✓ tests/unit/gender-and-transfer.spec.ts (5 tests) 275ms
+ ✓ tests/unit/feature-updates-v3.spec.ts (5 tests) 256ms
+ ✓ tests/unit/batch2-outbox-and-cache.spec.ts (3 tests) 67ms
+ ✓ tests/unit/dm-menu-and-ui.spec.ts (3 tests) 64ms
+ ✓ tests/unit/redis-cache-and-ratelimit.spec.ts (3 tests) 38ms
+ ✓ tests/integration/update-routing.spec.ts (2 tests) 119ms
+ ✓ tests/unit/economy-foundation.spec.ts (2 tests) 52ms
+ ✓ tests/unit/economy-and-battle.spec.ts (4 tests) 57ms
+ ✓ tests/unit/batch4-backup-verify.spec.ts (2 tests) 30ms
+
+ Test Files  18 passed (18)
+      Tests  63 passed (63)
+   Start at  15:45:18
+   Duration  14.94s (transform 9.99s, setup 0ms, collect 34.21s, tests 2.36s, environment 39ms, prepare 12.69s)
+

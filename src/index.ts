@@ -15,6 +15,8 @@ import { routeTelegramUpdate } from "./bot/update-router";
 import { startBroadcastWorker, stopBroadcastWorker } from "./workers/broadcast-worker";
 import { startOutboxWorker, stopOutboxWorker } from "./workers/outbox-worker";
 import { startHealthServer, HealthReport } from "./observability/health-server";
+import { renderPrometheusMetrics } from "./observability/metrics";
+import { getOutboxStats } from "./database/outbox";
 import { logger } from "./observability/logger";
 
 dotenv.config();
@@ -105,7 +107,19 @@ async function main(): Promise<void> {
     degraded: dbInit.degraded,
   });
 
-  const healthCtrl = startHealthServer(env.HEALTH_PORT, buildHealthReport);
+  const buildMetrics = async () => {
+    let outbox;
+    try {
+      outbox = await getOutboxStats();
+    } catch {
+      outbox = undefined;
+    }
+    return renderPrometheusMetrics({
+      circuits: getResilienceSnapshots() as Record<string, { state?: string; consecutiveFailures?: number }>,
+      outbox,
+    });
+  };
+  const healthCtrl = startHealthServer(env.HEALTH_PORT, buildHealthReport, buildMetrics);
 
   startOutboxWorker();
 

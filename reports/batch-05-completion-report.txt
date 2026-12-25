@@ -1,0 +1,23 @@
+ALOO Batch 5 — Completion Report
+Date: 2026-12-25
+Status: Completed
+
+Changes:
+- src/observability/metrics.ts: Zero-dependency Prometheus metrics collector (command counters, errors, latency histograms, cache hits/misses, circuit breaker states, outbox gauges).
+- src/observability/health-server.ts: Added /metrics endpoint (text/plain; version=0.0.4).
+- src/index.ts: Wired /metrics rendering with circuit snapshots and outbox stats.
+- scripts/load-test.mjs: Lightweight synthetic load-test script (RPS, p50/p95/p99).
+- tests/unit/batch5-metrics.spec.ts: Unit tests for Prometheus rendering and /metrics HTTP endpoint.
+
+Validation:
+- npm run build: Passed (tsc)
+- npm test: Passed (18/18 files, 63/63 tests)
+- Patch checks: health-server: patched, index.ts: patched
+
+Artifacts:
+- reports/batch-05-test-results.txt
+- reports/batch-05-completion-report.txt
+
+Remaining Issues:
+- Apply migrations/core/0005-outbox-events.sql to live aloo_core once OPS_DATABASE_URL is moved off the quota-exhausted Neon project.
+- Configure GitHub Actions R2/GPG secrets and perform a live restore drill.
