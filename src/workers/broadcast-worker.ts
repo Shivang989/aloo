@@ -13,8 +13,13 @@ const INSTANCE_ID = `worker_${process.pid}_${crypto.randomBytes(4).toString("hex
 
 let workerRunning = false;
 let workerActive = false;
+let localWakeRequested = false;
+const IDLE_SLEEP_MS = 60_000;
+const LOCAL_WAKE_TICK_MS = 500;
+const LEASE_TTL_SEC = 60;
 
 export async function wakeBroadcastWorker(): Promise<void> {
+  localWakeRequested = true;
   await signalWorkerWake(BROADCAST_WAKE_KEY);
 }
 
@@ -29,14 +34,14 @@ export function startBroadcastWorker(botToken: string): void {
   const loop = async () => {
     while (workerRunning) {
       if (!workerActive) {
-        const hasLease = await acquireWorkerLease(BROADCAST_LEASE_KEY, INSTANCE_ID, 30);
+        const hasLease = await acquireWorkerLease(BROADCAST_LEASE_KEY, INSTANCE_ID, LEASE_TTL_SEC);
         if (hasLease) {
           workerActive = true;
           try {
             let keepDraining = true;
             while (keepDraining && workerRunning) {
               // Renew lease while actively draining batches
-              await acquireWorkerLease(BROADCAST_LEASE_KEY, INSTANCE_ID, 30);
+              await acquireWorkerLease(BROADCAST_LEASE_KEY, INSTANCE_ID, LEASE_TTL_SEC);
               const { processed, remaining } = await processBroadcastBatch(botToken, 25);
               if (processed === 0 || remaining === 0) {
                 keepDraining = false;
@@ -53,10 +58,17 @@ export function startBroadcastWorker(botToken: string): void {
         }
       }
 
-      for (let i = 0; i < 10; i++) {
+      const ticks = Math.ceil(IDLE_SLEEP_MS / LOCAL_WAKE_TICK_MS);
+      for (let i = 0; i < ticks; i++) {
         if (!workerRunning) break;
-        if (await consumeWorkerWake(BROADCAST_WAKE_KEY)) break;
-        await new Promise((resolve) => setTimeout(resolve, 200));
+        if (localWakeRequested) {
+          localWakeRequested = false;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, LOCAL_WAKE_TICK_MS));
+      }
+      if (workerRunning) {
+        await consumeWorkerWake(BROADCAST_WAKE_KEY);
       }
     }
   };

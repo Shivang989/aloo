@@ -23,6 +23,10 @@ const eventHandlers = new Map<string, OutboxEventHandler>();
 
 let workerRunning = false;
 let workerActive = false;
+let localWakeRequested = false;
+const IDLE_SLEEP_MS = 60_000;
+const LOCAL_WAKE_TICK_MS = 500;
+const LEASE_TTL_SEC = 60;
 
 export function registerOutboxHandler(
   eventType: string,
@@ -36,6 +40,7 @@ export function clearOutboxHandlers(): void {
 }
 
 export async function wakeOutboxWorker(): Promise<void> {
+  localWakeRequested = true;
   await signalWorkerWake(OUTBOX_WAKE_KEY);
 }
 
@@ -97,13 +102,13 @@ export function startOutboxWorker(): void {
   const loop = async () => {
     while (workerRunning) {
       if (!workerActive) {
-        const hasLease = await acquireWorkerLease(OUTBOX_LEASE_KEY, INSTANCE_ID, 30);
+        const hasLease = await acquireWorkerLease(OUTBOX_LEASE_KEY, INSTANCE_ID, LEASE_TTL_SEC);
         if (hasLease) {
           workerActive = true;
           try {
             let keepDraining = true;
             while (keepDraining && workerRunning) {
-              await acquireWorkerLease(OUTBOX_LEASE_KEY, INSTANCE_ID, 30);
+              await acquireWorkerLease(OUTBOX_LEASE_KEY, INSTANCE_ID, LEASE_TTL_SEC);
               const { claimed } = await processOutboxBatch(20, 5);
               if (claimed === 0) {
                 keepDraining = false;
@@ -120,10 +125,17 @@ export function startOutboxWorker(): void {
         }
       }
 
-      for (let i = 0; i < 15; i++) {
+      const ticks = Math.ceil(IDLE_SLEEP_MS / LOCAL_WAKE_TICK_MS);
+      for (let i = 0; i < ticks; i++) {
         if (!workerRunning) break;
-        if (await consumeWorkerWake(OUTBOX_WAKE_KEY)) break;
-        await new Promise((resolve) => setTimeout(resolve, 250));
+        if (localWakeRequested) {
+          localWakeRequested = false;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, LOCAL_WAKE_TICK_MS));
+      }
+      if (workerRunning) {
+        await consumeWorkerWake(OUTBOX_WAKE_KEY);
       }
     }
   };
