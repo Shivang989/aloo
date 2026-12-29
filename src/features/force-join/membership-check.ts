@@ -14,6 +14,7 @@ import {
 import { getChatMember } from "../../telegram/chats";
 import { deleteMessage, sendMessage } from "../../telegram/messages";
 import { escapeHtml } from "../../ui/fancy-text";
+import { isOpsAvailable } from "../../database/index";
 
 const CACHE_TTL_SEC = 60;
 
@@ -29,12 +30,15 @@ export async function handleForceSubCheck(ctx: BotContext): Promise<boolean> {
     return false;
   }
 
-  const authorized = await isForceJoinModerator(ctx.chatId, ctx.userId);
-  if (authorized) {
+  if (!isOpsAvailable()) {
     return false;
   }
 
   try {
+    const authorized = await isForceJoinModerator(ctx.chatId, ctx.userId);
+    if (authorized) {
+      return false;
+    }
     const rule = await getForceJoinRule(ctx.chatId);
     if (!rule) return false;
 

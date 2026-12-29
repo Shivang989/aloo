@@ -38,13 +38,21 @@ export async function routeTelegramUpdate(
 ): Promise<void> {
   // 1. Bot membership changes in groups and channels
   if (update.my_chat_member) {
-    await handleChatMemberUpdated(update);
+    if (isOpsAvailable()) {
+      await handleChatMemberUpdated(update).catch((err) => {
+        logger.warn("chat_member_tracking_skipped", { error: err });
+      });
+    }
     return;
   }
 
   // 2. Track Join Requests for Force Join verification
   if (update.chat_join_request) {
-    await handleJoinRequest(update);
+    if (isOpsAvailable()) {
+      await handleJoinRequest(update).catch((err) => {
+        logger.warn("join_request_tracking_skipped", { error: err });
+      });
+    }
     return;
   }
 

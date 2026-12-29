@@ -4,3 +4,9 @@ dist/
 .env.*
 *.log
 .DS_Store
+backups/
+*.dump
+*.dump.gpg
+*.gpg
+*.sha256
+*.passphrase
