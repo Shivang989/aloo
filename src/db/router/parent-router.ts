@@ -114,6 +114,13 @@ export class ParentRouter {
     this.thresholds = { ...DEFAULT_PARENT_THRESHOLDS, ...params.thresholds };
   }
 
+  public getCapabilities(): { cassandra: boolean; seaweedfs: boolean } {
+    return {
+      cassandra: this.cassandra !== null,
+      seaweedfs: this.seaweed !== null,
+    };
+  }
+
   public decide(input: ServingDecisionInput): ServingDecision {
     return selectServingPath(input, this.thresholds);
   }

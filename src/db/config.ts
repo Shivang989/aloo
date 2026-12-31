@@ -1,3 +1,5 @@
+import type { CassandraConfig, AstraAuthSource } from "./clients/cassandra-client";
+
 export type RoutingMode =
   | "legacy"
   | "dual_read_compare"
@@ -18,12 +20,18 @@ export interface ArchitectureConfig {
   mongo: ShardFamilyConfig & { topology: "option_b_independent_rs" };
   postgres: ShardFamilyConfig;
   cassandra: {
+    mode: "astra" | "cassandra" | "unconfigured";
+    configured: boolean;
     contactPoints: string[];
     port: number;
     localDc: string;
     keyspace: string;
+    scbSource: "path" | "base64" | "none";
+    authSource: AstraAuthSource;
   };
   seaweedfs: {
+    configured: boolean;
+    enabled: boolean;
     s3Endpoint: string;
     filerUrl: string;
     bucket: string;
@@ -71,6 +79,62 @@ function readIndexedUrls(
   return endpoints;
 }
 
+function resolveAstraAuthPresence(env: NodeJS.ProcessEnv): AstraAuthSource {
+  if ((env.ASTRA_DB_TOKEN || "").trim()) return "astra_token";
+  if ((env.ASTRA_DB_CLIENT_ID || "").trim() && (env.ASTRA_DB_CLIENT_SECRET || "").trim()) {
+    return "astra_client_credentials";
+  }
+  if ((env.CASSANDRA_USERNAME || "").trim() && (env.CASSANDRA_PASSWORD || "").trim()) {
+    return "plain_credentials";
+  }
+  return "none";
+}
+
+export function buildCassandraRuntimeConfig(
+  env: NodeJS.ProcessEnv = process.env
+): CassandraConfig | null {
+  const scbPath = (env.ASTRA_DB_SECURE_CONNECT_BUNDLE || "").trim();
+  const scbBase64 = (env.ASTRA_DB_SECURE_CONNECT_BUNDLE_BASE64 || "").trim();
+  const astraToken = (env.ASTRA_DB_TOKEN || "").trim();
+  const astraClientId = (env.ASTRA_DB_CLIENT_ID || "").trim();
+  const astraClientSecret = (env.ASTRA_DB_CLIENT_SECRET || "").trim();
+  const astraKeyspace = (env.ASTRA_DB_KEYSPACE || "").trim();
+
+  const hasAstraHints = Boolean(
+    scbPath || scbBase64 || astraToken || astraClientId || astraClientSecret || astraKeyspace
+  );
+
+  if (hasAstraHints) {
+    if (!scbPath && !scbBase64) return null;
+    if (!astraToken && !(astraClientId && astraClientSecret)) return null;
+    return {
+      mode: "astra",
+      keyspace: astraKeyspace || "aloo_db",
+      secureConnectBundle: scbPath || undefined,
+      secureConnectBundleBase64: scbBase64 || undefined,
+      token: astraToken || undefined,
+      clientId: astraClientId || undefined,
+      clientSecret: astraClientSecret || undefined,
+    };
+  }
+
+  const contactPoints = (env.CASSANDRA_CONTACT_POINTS || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (contactPoints.length === 0) return null;
+
+  return {
+    mode: "cassandra",
+    contactPoints,
+    port: parsePositiveInt(env.CASSANDRA_PORT, 9042),
+    localDc: (env.CASSANDRA_LOCAL_DC || "dc1").trim(),
+    keyspace: (env.CASSANDRA_KEYSPACE || "aloo_parent").trim(),
+    username: (env.CASSANDRA_USERNAME || "").trim() || undefined,
+    password: (env.CASSANDRA_PASSWORD || "").trim() || undefined,
+  };
+}
+
 export function loadArchitectureConfig(
   env: NodeJS.ProcessEnv = process.env
 ): ArchitectureConfig {
@@ -97,6 +161,49 @@ export function loadArchitectureConfig(
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+  const scbPath = (env.ASTRA_DB_SECURE_CONNECT_BUNDLE || "").trim();
+  const scbBase64 = (env.ASTRA_DB_SECURE_CONNECT_BUNDLE_BASE64 || "").trim();
+  const scbSource: "path" | "base64" | "none" = scbPath
+    ? "path"
+    : scbBase64
+      ? "base64"
+      : "none";
+  const authSource = resolveAstraAuthPresence(env);
+  const astraKeyspace = (env.ASTRA_DB_KEYSPACE || "").trim();
+  const hasAstraHints = Boolean(
+    scbSource !== "none" ||
+      astraKeyspace ||
+      (env.ASTRA_DB_TOKEN || "").trim() ||
+      (env.ASTRA_DB_CLIENT_ID || "").trim()
+  );
+
+  const cassMode: "astra" | "cassandra" | "unconfigured" = hasAstraHints
+    ? "astra"
+    : contactPoints.length > 0
+      ? "cassandra"
+      : "unconfigured";
+
+  const cassConfigured =
+    cassMode === "astra"
+      ? scbSource !== "none" &&
+        (authSource === "astra_token" || authSource === "astra_client_credentials")
+      : cassMode === "cassandra";
+
+  const s3Endpoint = (env.SEAWEEDFS_S3_ENDPOINT || "").trim();
+  const filerUrl = (env.SEAWEEDFS_FILER_URL || "").trim();
+  const bucket = (env.SEAWEEDFS_BUCKET || "aloo-objects").trim();
+  const accessKeyId = (env.SEAWEEDFS_ACCESS_KEY_ID || "").trim();
+  const secretAccessKey = (env.SEAWEEDFS_SECRET_ACCESS_KEY || "").trim();
+  const parent2Configured = Boolean(s3Endpoint && accessKeyId && secretAccessKey);
+  const parent2EnabledFlag = (env.PARENT2_ENABLED || "false").trim().toLowerCase() === "true";
+
+  const archiveTok = (env.TELEGRAM_ARCHIVE_BOT_TOKEN || "").trim();
+  const mainTok = (env.BOT_TOKEN || "").trim();
+  const tokenSource: "archive_env" | "main_bot_env" | "none" = archiveTok
+    ? "archive_env"
+    : mainTok
+      ? "main_bot_env"
+      : "none";
 
   return {
     routingMode: rawMode,
@@ -117,34 +224,72 @@ export function loadArchitectureConfig(
       endpoints: readIndexedUrls(env, "PG_SHARD", "URL", pgCount),
     },
     cassandra: {
+      mode: cassMode,
+      configured: cassConfigured,
       contactPoints,
       port: parsePositiveInt(env.CASSANDRA_PORT, 9042),
       localDc: (env.CASSANDRA_LOCAL_DC || "dc1").trim(),
-      keyspace: (env.CASSANDRA_KEYSPACE || "aloo_parent").trim(),
+      keyspace:
+        cassMode === "astra"
+          ? astraKeyspace || "aloo_db"
+          : (env.CASSANDRA_KEYSPACE || "aloo_parent").trim(),
+      scbSource,
+      authSource,
     },
     seaweedfs: {
-      s3Endpoint: (env.SEAWEEDFS_S3_ENDPOINT || "").trim(),
-      filerUrl: (env.SEAWEEDFS_FILER_URL || "").trim(),
-      bucket: (env.SEAWEEDFS_BUCKET || "aloo-objects").trim(),
-      accessKeyId: (env.SEAWEEDFS_ACCESS_KEY_ID || "").trim(),
-      secretAccessKey: (env.SEAWEEDFS_SECRET_ACCESS_KEY || "").trim(),
+      configured: parent2Configured,
+      enabled: parent2EnabledFlag && parent2Configured,
+      s3Endpoint,
+      filerUrl,
+      bucket,
+      accessKeyId,
+      secretAccessKey,
     },
-    telegramArchive: (() => {
-      const archiveTok = (env.TELEGRAM_ARCHIVE_BOT_TOKEN || "").trim();
-      const mainTok = (env.BOT_TOKEN || "").trim();
-      const tokenSource: "archive_env" | "main_bot_env" | "none" = archiveTok
-        ? "archive_env"
-        : mainTok
-          ? "main_bot_env"
-          : "none";
-      return {
-        enabled: (env.TELEGRAM_ARCHIVE_ENABLED || "false").trim().toLowerCase() === "true",
-        chatId: (env.TELEGRAM_ARCHIVE_CHAT_ID || "").trim(),
-        chatIdConfigured: Boolean((env.TELEGRAM_ARCHIVE_CHAT_ID || "").trim()),
-        botTokenConfigured: tokenSource !== "none",
-        tokenSource,
-      };
-    })(),
+    telegramArchive: {
+      enabled: (env.TELEGRAM_ARCHIVE_ENABLED || "false").trim().toLowerCase() === "true",
+      chatId: (env.TELEGRAM_ARCHIVE_CHAT_ID || "").trim(),
+      chatIdConfigured: Boolean((env.TELEGRAM_ARCHIVE_CHAT_ID || "").trim()),
+      botTokenConfigured: tokenSource !== "none",
+      tokenSource,
+    },
+  };
+}
+
+function extractEndpointIdentity(
+  raw: string,
+  allowedProtocols: string[]
+): { ok: true; hostPort: string } | { ok: false; error: string } {
+  // Handle multi-host MongoDB replica-set seed URIs (mongodb://h1:27017,h2:27017/db)
+  const mongoSeedMatch = raw.match(/^(mongodb:)\/\/(?:[^@/?#]+@)?([^/?#]+)/i);
+  if (mongoSeedMatch && mongoSeedMatch[2].includes(",")) {
+    const protocol = mongoSeedMatch[1].toLowerCase();
+    if (!allowedProtocols.includes(protocol)) {
+      return { ok: false, error: `unsupported protocol "${protocol}"` };
+    }
+    const hosts = mongoSeedMatch[2]
+      .split(",")
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean)
+      .sort();
+    if (hosts.length === 0) {
+      return { ok: false, error: "invalid URL format" };
+    }
+    return { ok: true, hostPort: hosts.join(",") };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return { ok: false, error: "invalid URL format" };
+  }
+
+  if (!allowedProtocols.includes(parsed.protocol)) {
+    return { ok: false, error: `unsupported protocol "${parsed.protocol}"` };
+  }
+  return {
+    ok: true,
+    hostPort: `${parsed.hostname}:${parsed.port || "default"}`,
   };
 }
 
@@ -173,28 +318,19 @@ function validateFamily(
     }
     seenFull.add(raw);
 
-    let parsed: URL;
-    try {
-      parsed = new URL(raw);
-    } catch {
-      issues.push(`${label}[${i}]: invalid URL format`);
+    const parsed = extractEndpointIdentity(raw, allowedProtocols);
+    if (!parsed.ok) {
+      issues.push(`${label}[${i}]: ${parsed.error}`);
       continue;
     }
 
-    if (!allowedProtocols.includes(parsed.protocol)) {
-      issues.push(
-        `${label}[${i}]: unsupported protocol "${parsed.protocol}"`
-      );
-    }
-
     if (requireIndependentHosts) {
-      const hostPort = `${parsed.hostname}:${parsed.port || "default"}`;
-      if (seenHosts.has(hostPort)) {
+      if (seenHosts.has(parsed.hostPort)) {
         issues.push(
-          `${label}[${i}]: shares host:port "${hostPort}" with another shard (logical DB index/name is not an independent shard)`
+          `${label}[${i}]: shares host:port "${parsed.hostPort}" with another shard (logical DB index/name is not an independent shard)`
         );
       }
-      seenHosts.add(hostPort);
+      seenHosts.add(parsed.hostPort);
     }
   }
   return issues;
@@ -211,4 +347,40 @@ export function validateShardedConfig(
     ...validateFamily("mongo", ["mongodb:", "mongodb+srv:"], cfg.mongo, requireHosts),
     ...validateFamily("postgres", ["postgres:", "postgresql:"], cfg.postgres, requireHosts),
   ];
+}
+
+export function validateParentConfig(cfg: ArchitectureConfig): {
+  cassandra: { active: boolean; mode: string; keyspace: string; reason: string };
+  parent2: { active: boolean; configured: boolean; reason: string };
+} {
+  let cassReason = "ready";
+  if (cfg.cassandra.mode === "unconfigured") {
+    cassReason = "unconfigured";
+  } else if (cfg.cassandra.mode === "astra" && !cfg.cassandra.configured) {
+    cassReason =
+      cfg.cassandra.scbSource === "none"
+        ? "missing_secure_connect_bundle"
+        : "missing_astra_credentials";
+  }
+
+  let parent2Reason = "ready";
+  if (!cfg.seaweedfs.configured) {
+    parent2Reason = "pending_credentials";
+  } else if (!cfg.seaweedfs.enabled) {
+    parent2Reason = "disabled_by_env";
+  }
+
+  return {
+    cassandra: {
+      active: cfg.cassandra.configured,
+      mode: cfg.cassandra.mode,
+      keyspace: cfg.cassandra.keyspace,
+      reason: cassReason,
+    },
+    parent2: {
+      active: cfg.seaweedfs.enabled,
+      configured: cfg.seaweedfs.configured,
+      reason: parent2Reason,
+    },
+  };
 }

@@ -13,3 +13,7 @@ backups/
 
 !.env.docker.example
 !.env.example
+secure-connect-*.zip
+*-token.json
+aloo-astra-*.zip
+!.env.aloo-architecture.example

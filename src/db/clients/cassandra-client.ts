@@ -1,14 +1,32 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
 import { Client, auth } from "cassandra-driver";
 import { CircuitBreaker } from "../../resilience/circuit-breaker";
 import { logger } from "../../observability/logger";
 
+export type CassandraConnectionMode = "astra" | "cassandra";
+export type AstraAuthSource =
+  | "astra_token"
+  | "astra_client_credentials"
+  | "plain_credentials"
+  | "none";
+
 export interface CassandraConfig {
-  contactPoints: string[];
+  mode?: CassandraConnectionMode;
+  contactPoints?: string[];
   port?: number;
-  localDc: string;
+  localDc?: string;
   keyspace: string;
   username?: string;
   password?: string;
+  // Astra DB Secure Connect Bundle options
+  secureConnectBundle?: string;
+  secureConnectBundleBase64?: string;
+  token?: string;
+  clientId?: string;
+  clientSecret?: string;
+  scbTempDir?: string;
 }
 
 export interface CassandraClientLike {
@@ -21,7 +39,23 @@ export interface CassandraClientLike {
   shutdown(): Promise<unknown>;
 }
 
-export type CassandraClientFactory = (cfg: CassandraConfig) => CassandraClientLike;
+export type CassandraClientFactory = (
+  cfg: CassandraConfig,
+  resolved: ResolvedCassandraConnection
+) => CassandraClientLike;
+
+export interface ResolvedCassandraConnection {
+  mode: CassandraConnectionMode;
+  keyspace: string;
+  secureConnectBundlePath?: string;
+  contactPoints?: string[];
+  port?: number;
+  localDc?: string;
+  authUsername?: string;
+  authPassword?: string;
+  authSource: AstraAuthSource;
+  materializedTempDir?: string;
+}
 
 export interface EconomyTxHistoryRecord {
   userId: number;
@@ -115,6 +149,198 @@ export function toSafeNumber(val: unknown): number {
   return 0;
 }
 
+export function expandHomePath(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (trimmed === "~") return os.homedir();
+  if (trimmed.startsWith("~/")) {
+    return path.join(os.homedir(), trimmed.slice(2));
+  }
+  return trimmed;
+}
+
+export function isZipBuffer(buf: Buffer): boolean {
+  return buf.byteLength >= 22 && buf[0] === 0x50 && buf[1] === 0x4b;
+}
+
+export function resolveCassandraAuth(cfg: CassandraConfig): {
+  username?: string;
+  password?: string;
+  authSource: AstraAuthSource;
+} {
+  const token = (cfg.token || "").trim();
+  if (token) {
+    return { username: "token", password: token, authSource: "astra_token" };
+  }
+  const clientId = (cfg.clientId || "").trim();
+  const clientSecret = (cfg.clientSecret || "").trim();
+  if (clientId && clientSecret) {
+    return {
+      username: clientId,
+      password: clientSecret,
+      authSource: "astra_client_credentials",
+    };
+  }
+  const username = (cfg.username || "").trim();
+  const password = (cfg.password || "").trim();
+  if (username && password) {
+    return { username, password, authSource: "plain_credentials" };
+  }
+  return { authSource: "none" };
+}
+
+export function isAstraConfig(cfg: CassandraConfig): boolean {
+  return (
+    cfg.mode === "astra" ||
+    Boolean((cfg.secureConnectBundle || "").trim()) ||
+    Boolean((cfg.secureConnectBundleBase64 || "").trim())
+  );
+}
+
+function materializeScbFromBase64(
+  rawBase64: string,
+  baseTempDir?: string
+): { tempDir: string; filePath: string } {
+  const cleaned = rawBase64.replace(/\s+/g, "");
+  if (!cleaned || !/^[A-Za-z0-9+/=]+$/.test(cleaned)) {
+    throw new Error("ASTRA_DB_SECURE_CONNECT_BUNDLE_BASE64 is not valid base64.");
+  }
+  const buf = Buffer.from(cleaned, "base64");
+  if (!isZipBuffer(buf)) {
+    throw new Error("ASTRA_DB_SECURE_CONNECT_BUNDLE_BASE64 does not decode to a valid zip archive.");
+  }
+  const tempDir = fs.mkdtempSync(path.join(baseTempDir || os.tmpdir(), "aloo-astra-scb-"));
+  fs.chmodSync(tempDir, 0o700);
+  const filePath = path.join(tempDir, "secure-connect.zip");
+  fs.writeFileSync(filePath, buf, { mode: 0o600 });
+  return { tempDir, filePath };
+}
+
+function validateScbFilePath(rawPath: string): string {
+  const resolved = path.resolve(expandHomePath(rawPath));
+  if (!fs.existsSync(resolved)) {
+    throw new Error(`Astra Secure Connect Bundle file not found at configured path.`);
+  }
+  const stat = fs.statSync(resolved);
+  if (!stat.isFile() || stat.size < 22) {
+    throw new Error("Astra Secure Connect Bundle path is not a valid non-empty file.");
+  }
+  const fd = fs.openSync(resolved, "r");
+  try {
+    const header = Buffer.alloc(22);
+    fs.readSync(fd, header, 0, 22, 0);
+    if (!isZipBuffer(header)) {
+      throw new Error("Astra Secure Connect Bundle file is not a valid zip archive.");
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return resolved;
+}
+
+export function resolveCassandraConnection(
+  cfg: CassandraConfig,
+  options: { materializeBundle?: boolean } = {}
+): ResolvedCassandraConnection {
+  const keyspace = (cfg.keyspace || "").trim();
+  if (!keyspace) {
+    throw new Error("Cassandra/Astra keyspace must be non-empty.");
+  }
+  const creds = resolveCassandraAuth(cfg);
+
+  if (isAstraConfig(cfg)) {
+    if (creds.authSource === "none") {
+      throw new Error(
+        "Astra DB requires ASTRA_DB_TOKEN or ASTRA_DB_CLIENT_ID + ASTRA_DB_CLIENT_SECRET."
+      );
+    }
+    const scbPathRaw = (cfg.secureConnectBundle || "").trim();
+    const scbB64Raw = (cfg.secureConnectBundleBase64 || "").trim();
+    if (!scbPathRaw && !scbB64Raw) {
+      throw new Error(
+        "Astra DB requires ASTRA_DB_SECURE_CONNECT_BUNDLE or ASTRA_DB_SECURE_CONNECT_BUNDLE_BASE64."
+      );
+    }
+
+    let secureConnectBundlePath: string | undefined;
+    let materializedTempDir: string | undefined;
+
+    if (options.materializeBundle !== false) {
+      if (scbPathRaw) {
+        secureConnectBundlePath = validateScbFilePath(scbPathRaw);
+      } else {
+        const mat = materializeScbFromBase64(scbB64Raw, cfg.scbTempDir);
+        secureConnectBundlePath = mat.filePath;
+        materializedTempDir = mat.tempDir;
+      }
+    }
+
+    return {
+      mode: "astra",
+      keyspace,
+      secureConnectBundlePath,
+      authUsername: creds.username,
+      authPassword: creds.password,
+      authSource: creds.authSource,
+      materializedTempDir,
+    };
+  }
+
+  const contactPoints = (cfg.contactPoints || []).map((s) => s.trim()).filter(Boolean);
+  if (contactPoints.length === 0) {
+    throw new Error("CassandraParentClient requires at least one contactPoint.");
+  }
+  const localDc = (cfg.localDc || "").trim();
+  if (!localDc) {
+    throw new Error("CassandraParentClient requires localDc in standard Cassandra mode.");
+  }
+  return {
+    mode: "cassandra",
+    keyspace,
+    contactPoints,
+    port: cfg.port ?? 9042,
+    localDc,
+    authUsername: creds.username,
+    authPassword: creds.password,
+    authSource: creds.authSource,
+  };
+}
+
+function buildDriverOptions(resolved: ResolvedCassandraConnection) {
+  const authProvider =
+    resolved.authUsername && resolved.authPassword
+      ? new auth.PlainTextAuthProvider(resolved.authUsername, resolved.authPassword)
+      : undefined;
+
+  if (resolved.mode === "astra") {
+    if (!resolved.secureConnectBundlePath) {
+      throw new Error("Resolved Astra connection is missing secureConnectBundlePath.");
+    }
+    // Omit contactPoints/localDataCenter/protocolOptions so cassandra-driver uses SCB config.
+    return {
+      cloud: { secureConnectBundle: resolved.secureConnectBundlePath },
+      keyspace: resolved.keyspace,
+      authProvider,
+    };
+  }
+
+  return {
+    contactPoints: resolved.contactPoints!,
+    localDataCenter: resolved.localDc!,
+    keyspace: resolved.keyspace,
+    protocolOptions: { port: resolved.port ?? 9042 },
+    authProvider,
+  };
+}
+
+function sanitizeErrorMessage(err: unknown, cfg: CassandraConfig): string {
+  let msg = err instanceof Error ? err.message : String(err ?? "");
+  for (const s of [cfg.token, cfg.clientSecret, cfg.password, cfg.secureConnectBundleBase64]) {
+    const val = (s || "").trim();
+    if (val.length >= 6) msg = msg.split(val).join("[REDACTED]");
+  }
+  return msg.replace(/AstraCS:[A-Za-z0-9._-]+/g, "AstraCS:[REDACTED]");
+}
+
 export class CassandraParentUnavailableError extends Error {
   constructor(reason: string) {
     super(`Cassandra Parent unavailable (${reason})`);
@@ -124,41 +350,46 @@ export class CassandraParentUnavailableError extends Error {
 
 export class CassandraParentClient {
   private readonly cfg: CassandraConfig;
+  private readonly mode: CassandraConnectionMode;
   private readonly factory: CassandraClientFactory;
   private readonly circuit: CircuitBreaker;
   private client: CassandraClientLike | null = null;
+  private materializedTempDir: string | null = null;
+  private authSource: AstraAuthSource = "none";
   private state: "connected" | "degraded" | "uninitialized" = "uninitialized";
 
   constructor(cfg: CassandraConfig, factory?: CassandraClientFactory) {
-    if (cfg.contactPoints.length === 0) {
-      throw new Error("CassandraParentClient requires at least one contactPoint.");
-    }
+    // Validate configuration upfront without materializing temp files until init()
+    const preflight = resolveCassandraConnection(cfg, { materializeBundle: false });
     this.cfg = cfg;
+    this.mode = preflight.mode;
+    this.authSource = preflight.authSource;
     this.circuit = new CircuitBreaker({
-      name: "cassandra_parent",
+      name: preflight.mode === "astra" ? "astra_db_parent" : "cassandra_parent",
       failureThreshold: 3,
       resetTimeoutMs: 20_000,
       maxHalfOpenProbes: 1,
     });
-    this.factory =
-      factory ??
-      ((c) => {
-        const hasAuth = Boolean(c.username && c.password);
-        return new Client({
-          contactPoints: c.contactPoints,
-          localDataCenter: c.localDc,
-          keyspace: c.keyspace,
-          protocolOptions: { port: c.port ?? 9042 },
-          authProvider: hasAuth
-            ? new auth.PlainTextAuthProvider(c.username!, c.password!)
-            : undefined,
-        });
-      });
+    this.factory = factory ?? ((_c, resolved) => new Client(buildDriverOptions(resolved)));
+  }
+
+  private cleanupMaterializedScb(): void {
+    if (!this.materializedTempDir) return;
+    const dir = this.materializedTempDir;
+    this.materializedTempDir = null;
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Ignore cleanup errors on shutdown
+    }
   }
 
   public async init(): Promise<void> {
     if (!this.client) {
-      this.client = this.factory(this.cfg);
+      const resolved = resolveCassandraConnection(this.cfg, { materializeBundle: true });
+      this.materializedTempDir = resolved.materializedTempDir ?? null;
+      this.authSource = resolved.authSource;
+      this.client = this.factory(this.cfg, resolved);
     }
     try {
       await this.client.connect();
@@ -166,21 +397,33 @@ export class CassandraParentClient {
       this.circuit.recordSuccess();
       this.state = "connected";
     } catch (err) {
-      this.circuit.recordFailure(err);
+      const safeErr = new Error(sanitizeErrorMessage(err, this.cfg));
+      this.circuit.recordFailure(safeErr);
       this.state = "degraded";
-      logger.warn("cassandra_parent_init_failed", { error: err });
-      throw err;
+      logger.warn("cassandra_parent_init_failed", {
+        mode: this.mode,
+        keyspace: this.cfg.keyspace,
+        error: safeErr,
+      });
+      await this.client.shutdown().catch(() => undefined);
+      this.client = null;
+      this.cleanupMaterializedScb();
+      throw safeErr;
     }
   }
 
   public getHealthSnapshot(): {
+    mode: CassandraConnectionMode;
     state: "connected" | "degraded" | "uninitialized";
     keyspace: string;
+    authSource: AstraAuthSource;
     circuit: ReturnType<CircuitBreaker["getSnapshot"]>;
   } {
     return {
+      mode: this.mode,
       state: this.state,
       keyspace: this.cfg.keyspace,
+      authSource: this.authSource,
       circuit: this.circuit.getSnapshot(),
     };
   }
@@ -203,9 +446,10 @@ export class CassandraParentClient {
       this.state = "connected";
       return res;
     } catch (err) {
-      this.circuit.recordFailure(err);
+      const safeErr = new Error(sanitizeErrorMessage(err, this.cfg));
+      this.circuit.recordFailure(safeErr);
       this.state = "degraded";
-      throw err;
+      throw safeErr;
     }
   }
 
@@ -216,6 +460,15 @@ export class CassandraParentClient {
     } catch {
       return false;
     }
+  }
+
+  public async listKeyspaceTables(): Promise<string[]> {
+    const res = await this.exec(
+      "SELECT table_name FROM system_schema.tables WHERE keyspace_name = ?",
+      [this.cfg.keyspace],
+      true
+    );
+    return res.rows.map((r) => String(r.table_name ?? "")).filter(Boolean).sort();
   }
 
   public async insertEconomyTxHistory(rec: EconomyTxHistoryRecord): Promise<void> {
@@ -435,10 +688,15 @@ export class CassandraParentClient {
   }
 
   public async close(): Promise<void> {
-    if (!this.client) return;
-    const c = this.client;
-    this.client = null;
-    this.state = "uninitialized";
-    await c.shutdown().catch(() => undefined);
+    try {
+      if (this.client) {
+        const c = this.client;
+        this.client = null;
+        this.state = "uninitialized";
+        await c.shutdown().catch(() => undefined);
+      }
+    } finally {
+      this.cleanupMaterializedScb();
+    }
   }
 }

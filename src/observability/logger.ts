@@ -8,6 +8,13 @@ const SENSITIVE_KEY_PATTERNS = [
   /authorization/i,
   /database_url/i,
   /redis_url/i,
+  /astra_db_token/i,
+  /astra_db_client_secret/i,
+  /astra_db_secure_connect_bundle_base64/i,
+  /seaweedfs_secret_access_key/i,
+  /pg_shard_\d+_url/i,
+  /mongo_shard_\d+_uri/i,
+  /redis_shard_\d+_url/i,
   /telegram_archive_bot_token/i,
   /telegram_archive_chat_id/i,
   /bot_token/i,
@@ -28,6 +35,9 @@ function redactString(input: string): string {
   return input
     .replace(/(postgres(?:ql)?:\/\/[^:\s/]+:)[^@\s/]+(@)/gi, "$1[REDACTED]$2")
     .replace(/(rediss?:\/\/[^:\s/]*:)[^@\s/]+(@)/gi, "$1[REDACTED]$2")
+    .replace(/(mongodb(?:\+srv)?:\/\/[^:\s/]*:)[^@\s/]+(@)/gi, "$1[REDACTED]$2")
+    .replace(/(postgres(?:ql)?:\/\/[^:\s/]*:)[^@\s/]+(@)/gi, "$1[REDACTED]$2")
+    .replace(/AstraCS:[A-Za-z0-9._-]+/g, "AstraCS:[REDACTED]")
     .replace(/\/bot\d+:[A-Za-z0-9_-]+/gi, "/bot[REDACTED]")
     .replace(/https?:\/\/(?:t\.me|telegram\.me)\/(?:joinchat\/|\+)[A-Za-z0-9_-]+/gi, "[REDACTED_INVITE_LINK]")
     .replace(/(bot\d+:[A-Za-z0-9_-]{10,})/g, "[REDACTED_BOT_TOKEN]")
