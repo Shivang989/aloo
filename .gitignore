@@ -10,3 +10,5 @@ backups/
 *.gpg
 *.sha256
 *.passphrase
+
+!.env.docker.example

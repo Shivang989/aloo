@@ -1,0 +1,24 @@
+{
+  "identities": [
+    {
+      "name": "aloo-dev-rw",
+      "credentials": [
+        {
+          "accessKey": "ALOO_DEV_ACCESS_KEY_CHANGE_ME",
+          "secretKey": "ALOO_DEV_SECRET_KEY_CHANGE_ME"
+        }
+      ],
+      "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+    },
+    {
+      "name": "aloo-dev-ro",
+      "credentials": [
+        {
+          "accessKey": "ALOO_DEV_RO_ACCESS_KEY_CHANGE_ME",
+          "secretKey": "ALOO_DEV_RO_SECRET_KEY_CHANGE_ME"
+        }
+      ],
+      "actions": ["Read", "List"]
+    }
+  ]
+}

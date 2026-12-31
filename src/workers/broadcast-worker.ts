@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { processBroadcastBatch } from "../features/broadcast/delivery-worker";
 import {
   acquireWorkerLease,
+  renewWorkerLease,
   releaseWorkerLease,
   signalWorkerWake,
   consumeWorkerWake,
@@ -39,9 +40,17 @@ export function startBroadcastWorker(botToken: string): void {
           workerActive = true;
           try {
             let keepDraining = true;
+            let firstBatch = true;
             while (keepDraining && workerRunning) {
-              // Renew lease while actively draining batches
-              await acquireWorkerLease(BROADCAST_LEASE_KEY, INSTANCE_ID, LEASE_TTL_SEC);
+              if (!firstBatch) {
+                const renewed = await renewWorkerLease(BROADCAST_LEASE_KEY, INSTANCE_ID, LEASE_TTL_SEC);
+                if (!renewed) {
+                  console.warn("Broadcast worker lease lost:", INSTANCE_ID);
+                  keepDraining = false;
+                  break;
+                }
+              }
+              firstBatch = false;
               const { processed, remaining } = await processBroadcastBatch(botToken, 25);
               if (processed === 0 || remaining === 0) {
                 keepDraining = false;

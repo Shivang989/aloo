@@ -199,6 +199,45 @@ export async function acquireLockLease(
   );
 }
 
+const RENEW_LEASE_LUA = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("EXPIRE", KEYS[1], ARGV[2])
+else
+  return 0
+end
+`;
+
+export async function renewLockLease(
+  lockKey: string,
+  ownerId: string,
+  ttlSeconds: number
+): Promise<boolean> {
+  const safeTtl = Math.max(1, Math.floor(ttlSeconds));
+  return runRedisWithFallback(
+    "renew_lock",
+    async (redis) => {
+      const res = await redis.eval(
+        RENEW_LEASE_LUA,
+        1,
+        lockKey,
+        ownerId,
+        String(safeTtl)
+      );
+      return Number(res) === 1;
+    },
+    () => {
+      const now = Date.now();
+      cleanupExpiredFallback(now);
+      const existing = fallbackLocks.get(lockKey);
+      if (!existing || existing.expiresAt <= now || existing.owner !== ownerId) {
+        return false;
+      }
+      existing.expiresAt = now + safeTtl * 1000;
+      return true;
+    }
+  );
+}
+
 export async function releaseLockLease(lockKey: string, ownerId: string): Promise<void> {
   await runRedisWithFallback(
     "release_lock",
@@ -256,6 +295,14 @@ export async function acquireWorkerLease(
   ttlSeconds: number
 ): Promise<boolean> {
   return acquireLockLease(lockKey, ownerId, ttlSeconds);
+}
+
+export async function renewWorkerLease(
+  lockKey: string,
+  ownerId: string,
+  ttlSeconds: number
+): Promise<boolean> {
+  return renewLockLease(lockKey, ownerId, ttlSeconds);
 }
 
 export async function releaseWorkerLease(

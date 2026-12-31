@@ -7,6 +7,7 @@ import {
 } from "../database/outbox";
 import {
   acquireWorkerLease,
+  renewWorkerLease,
   releaseWorkerLease,
   signalWorkerWake,
   consumeWorkerWake,
@@ -107,8 +108,17 @@ export function startOutboxWorker(): void {
           workerActive = true;
           try {
             let keepDraining = true;
+            let firstBatch = true;
             while (keepDraining && workerRunning) {
-              await acquireWorkerLease(OUTBOX_LEASE_KEY, INSTANCE_ID, LEASE_TTL_SEC);
+              if (!firstBatch) {
+                const renewed = await renewWorkerLease(OUTBOX_LEASE_KEY, INSTANCE_ID, LEASE_TTL_SEC);
+                if (!renewed) {
+                  logger.warn("outbox_worker_lease_lost", { instanceId: INSTANCE_ID });
+                  keepDraining = false;
+                  break;
+                }
+              }
+              firstBatch = false;
               const { claimed } = await processOutboxBatch(20, 5);
               if (claimed === 0) {
                 keepDraining = false;

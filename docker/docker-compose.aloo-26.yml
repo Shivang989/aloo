@@ -1,0 +1,516 @@
+name: aloo-26
+
+x-redis-common: &redis-common
+  image: ${REDIS_IMAGE:-redis:7.4-alpine}
+  restart: unless-stopped
+  profiles: ["full-26"]
+  networks: [aloo-net]
+  environment:
+    REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+  command:
+    - sh
+    - -c
+    - |
+      if [ -n "$$REDIS_PASSWORD" ]; then
+        exec redis-server --appendonly yes --maxmemory 48mb --maxmemory-policy volatile-lru --requirepass "$$REDIS_PASSWORD"
+      else
+        exec redis-server --appendonly yes --maxmemory 48mb --maxmemory-policy volatile-lru
+      fi
+  healthcheck:
+    test:
+      - CMD-SHELL
+      - |
+        if [ -n "$$REDIS_PASSWORD" ]; then
+          REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG
+        else
+          redis-cli ping | grep -q PONG
+        fi
+    interval: 10s
+    timeout: 5s
+    retries: 5
+    start_period: 10s
+  deploy:
+    resources:
+      limits:
+        cpus: "0.15"
+        memory: 96M
+
+x-mongo-common: &mongo-common
+  image: ${MONGO_IMAGE:-mongo:7.0}
+  restart: unless-stopped
+  profiles: ["full-26"]
+  networks: [aloo-net]
+  healthcheck:
+    test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+    interval: 10s
+    timeout: 5s
+    retries: 10
+    start_period: 25s
+  deploy:
+    resources:
+      limits:
+        cpus: "0.25"
+        memory: 448M
+
+x-pg-common: &pg-common
+  image: ${POSTGRES_IMAGE:-postgres:18-alpine}
+  restart: unless-stopped
+  profiles: ["full-26"]
+  networks: [aloo-net]
+  command:
+    - postgres
+    - -c
+    - shared_buffers=64MB
+    - -c
+    - work_mem=4MB
+    - -c
+    - max_connections=40
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+    interval: 10s
+    timeout: 5s
+    retries: 10
+    start_period: 15s
+  deploy:
+    resources:
+      limits:
+        cpus: "0.25"
+        memory: 256M
+
+x-seaweed-common: &seaweed-common
+  image: ${SEAWEEDFS_IMAGE:-chrislusf/seaweedfs:latest}
+  restart: unless-stopped
+  profiles: ["full-26", "parent"]
+  networks: [aloo-net]
+
+services:
+  # ============================================================
+  # REDIS — 8 independent server instances (NOT logical DB 0-7)
+  # ============================================================
+  redis-0:
+    <<: *redis-common
+    container_name: aloo-redis-0
+    ports: ["${BIND_HOST:-127.0.0.1}:${REDIS_0_PORT:-16380}:6379"]
+    volumes: ["aloo_redis_0_data:/data"]
+  redis-1:
+    <<: *redis-common
+    container_name: aloo-redis-1
+    ports: ["${BIND_HOST:-127.0.0.1}:${REDIS_1_PORT:-16381}:6379"]
+    volumes: ["aloo_redis_1_data:/data"]
+  redis-2:
+    <<: *redis-common
+    container_name: aloo-redis-2
+    ports: ["${BIND_HOST:-127.0.0.1}:${REDIS_2_PORT:-16382}:6379"]
+    volumes: ["aloo_redis_2_data:/data"]
+  redis-3:
+    <<: *redis-common
+    container_name: aloo-redis-3
+    ports: ["${BIND_HOST:-127.0.0.1}:${REDIS_3_PORT:-16383}:6379"]
+    volumes: ["aloo_redis_3_data:/data"]
+  redis-4:
+    <<: *redis-common
+    container_name: aloo-redis-4
+    ports: ["${BIND_HOST:-127.0.0.1}:${REDIS_4_PORT:-16384}:6379"]
+    volumes: ["aloo_redis_4_data:/data"]
+  redis-5:
+    <<: *redis-common
+    container_name: aloo-redis-5
+    ports: ["${BIND_HOST:-127.0.0.1}:${REDIS_5_PORT:-16385}:6379"]
+    volumes: ["aloo_redis_5_data:/data"]
+  redis-6:
+    <<: *redis-common
+    container_name: aloo-redis-6
+    ports: ["${BIND_HOST:-127.0.0.1}:${REDIS_6_PORT:-16386}:6379"]
+    volumes: ["aloo_redis_6_data:/data"]
+  redis-7:
+    <<: *redis-common
+    container_name: aloo-redis-7
+    ports: ["${BIND_HOST:-127.0.0.1}:${REDIS_7_PORT:-16387}:6379"]
+    volumes: ["aloo_redis_7_data:/data"]
+
+  # ============================================================
+  # MONGODB — 8 independent app-routed instances (Option B, RS)
+  # ============================================================
+  mongo-0:
+    <<: *mongo-common
+    container_name: aloo-mongo-0
+    command: ["mongod", "--replSet", "rs-mongo-0", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+    ports: ["${BIND_HOST:-127.0.0.1}:${MONGO_0_PORT:-27020}:27017"]
+    volumes: ["aloo_mongo_0_data:/data/db"]
+  mongo-1:
+    <<: *mongo-common
+    container_name: aloo-mongo-1
+    command: ["mongod", "--replSet", "rs-mongo-1", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+    ports: ["${BIND_HOST:-127.0.0.1}:${MONGO_1_PORT:-27021}:27017"]
+    volumes: ["aloo_mongo_1_data:/data/db"]
+  mongo-2:
+    <<: *mongo-common
+    container_name: aloo-mongo-2
+    command: ["mongod", "--replSet", "rs-mongo-2", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+    ports: ["${BIND_HOST:-127.0.0.1}:${MONGO_2_PORT:-27022}:27017"]
+    volumes: ["aloo_mongo_2_data:/data/db"]
+  mongo-3:
+    <<: *mongo-common
+    container_name: aloo-mongo-3
+    command: ["mongod", "--replSet", "rs-mongo-3", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+    ports: ["${BIND_HOST:-127.0.0.1}:${MONGO_3_PORT:-27023}:27017"]
+    volumes: ["aloo_mongo_3_data:/data/db"]
+  mongo-4:
+    <<: *mongo-common
+    container_name: aloo-mongo-4
+    command: ["mongod", "--replSet", "rs-mongo-4", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+    ports: ["${BIND_HOST:-127.0.0.1}:${MONGO_4_PORT:-27024}:27017"]
+    volumes: ["aloo_mongo_4_data:/data/db"]
+  mongo-5:
+    <<: *mongo-common
+    container_name: aloo-mongo-5
+    command: ["mongod", "--replSet", "rs-mongo-5", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+    ports: ["${BIND_HOST:-127.0.0.1}:${MONGO_5_PORT:-27025}:27017"]
+    volumes: ["aloo_mongo_5_data:/data/db"]
+  mongo-6:
+    <<: *mongo-common
+    container_name: aloo-mongo-6
+    command: ["mongod", "--replSet", "rs-mongo-6", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+    ports: ["${BIND_HOST:-127.0.0.1}:${MONGO_6_PORT:-27026}:27017"]
+    volumes: ["aloo_mongo_6_data:/data/db"]
+  mongo-7:
+    <<: *mongo-common
+    container_name: aloo-mongo-7
+    command: ["mongod", "--replSet", "rs-mongo-7", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+    ports: ["${BIND_HOST:-127.0.0.1}:${MONGO_7_PORT:-27027}:27017"]
+    volumes: ["aloo_mongo_7_data:/data/db"]
+
+  mongo-rs-init:
+    image: ${MONGO_IMAGE:-mongo:7.0}
+    container_name: aloo-mongo-rs-init
+    profiles: ["full-26"]
+    restart: "no"
+    networks: [aloo-net]
+    environment:
+      MONGO_SHARD_COUNT: "8"
+    volumes:
+      - ./init-mongo-rs.sh:/init-mongo-rs.sh:ro
+    entrypoint: ["/bin/bash", "/init-mongo-rs.sh"]
+    depends_on:
+      mongo-0: { condition: service_healthy }
+      mongo-1: { condition: service_healthy }
+      mongo-2: { condition: service_healthy }
+      mongo-3: { condition: service_healthy }
+      mongo-4: { condition: service_healthy }
+      mongo-5: { condition: service_healthy }
+      mongo-6: { condition: service_healthy }
+      mongo-7: { condition: service_healthy }
+
+  # ============================================================
+  # POSTGRESQL — 8 independent server instances (PG 18)
+  # ============================================================
+  pg-0:
+    <<: *pg-common
+    container_name: aloo-pg-0
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aloo_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aloo_dev_pg_change_me}
+      POSTGRES_DB: aloo_shard_0
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports: ["${BIND_HOST:-127.0.0.1}:${PG_0_PORT:-15432}:5432"]
+    volumes: ["aloo_pg_0_data:/var/lib/postgresql/data"]
+  pg-1:
+    <<: *pg-common
+    container_name: aloo-pg-1
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aloo_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aloo_dev_pg_change_me}
+      POSTGRES_DB: aloo_shard_1
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports: ["${BIND_HOST:-127.0.0.1}:${PG_1_PORT:-15433}:5432"]
+    volumes: ["aloo_pg_1_data:/var/lib/postgresql/data"]
+  pg-2:
+    <<: *pg-common
+    container_name: aloo-pg-2
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aloo_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aloo_dev_pg_change_me}
+      POSTGRES_DB: aloo_shard_2
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports: ["${BIND_HOST:-127.0.0.1}:${PG_2_PORT:-15434}:5432"]
+    volumes: ["aloo_pg_2_data:/var/lib/postgresql/data"]
+  pg-3:
+    <<: *pg-common
+    container_name: aloo-pg-3
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aloo_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aloo_dev_pg_change_me}
+      POSTGRES_DB: aloo_shard_3
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports: ["${BIND_HOST:-127.0.0.1}:${PG_3_PORT:-15435}:5432"]
+    volumes: ["aloo_pg_3_data:/var/lib/postgresql/data"]
+  pg-4:
+    <<: *pg-common
+    container_name: aloo-pg-4
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aloo_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aloo_dev_pg_change_me}
+      POSTGRES_DB: aloo_shard_4
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports: ["${BIND_HOST:-127.0.0.1}:${PG_4_PORT:-15436}:5432"]
+    volumes: ["aloo_pg_4_data:/var/lib/postgresql/data"]
+  pg-5:
+    <<: *pg-common
+    container_name: aloo-pg-5
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aloo_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aloo_dev_pg_change_me}
+      POSTGRES_DB: aloo_shard_5
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports: ["${BIND_HOST:-127.0.0.1}:${PG_5_PORT:-15437}:5432"]
+    volumes: ["aloo_pg_5_data:/var/lib/postgresql/data"]
+  pg-6:
+    <<: *pg-common
+    container_name: aloo-pg-6
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aloo_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aloo_dev_pg_change_me}
+      POSTGRES_DB: aloo_shard_6
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports: ["${BIND_HOST:-127.0.0.1}:${PG_6_PORT:-15438}:5432"]
+    volumes: ["aloo_pg_6_data:/var/lib/postgresql/data"]
+  pg-7:
+    <<: *pg-common
+    container_name: aloo-pg-7
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aloo_dev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aloo_dev_pg_change_me}
+      POSTGRES_DB: aloo_shard_7
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports: ["${BIND_HOST:-127.0.0.1}:${PG_7_PORT:-15439}:5432"]
+    volumes: ["aloo_pg_7_data:/var/lib/postgresql/data"]
+
+  # ============================================================
+  # PARENT 1 — Apache Cassandra (historical structured data)
+  # ============================================================
+  cassandra-parent:
+    image: ${CASSANDRA_IMAGE:-cassandra:5.0}
+    container_name: aloo-cassandra-parent
+    restart: unless-stopped
+    profiles: ["full-26", "parent"]
+    networks: [aloo-net]
+    environment:
+      CASSANDRA_CLUSTER_NAME: AlooParentCluster
+      CASSANDRA_DC: ${CASSANDRA_LOCAL_DC:-dc1}
+      CASSANDRA_RACK: rack1
+      CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+      MAX_HEAP_SIZE: ${CASSANDRA_MAX_HEAP:-768M}
+      HEAP_NEWSIZE: ${CASSANDRA_HEAP_NEWSIZE:-128M}
+    ports: ["${BIND_HOST:-127.0.0.1}:${CASSANDRA_PORT:-19042}:9042"]
+    volumes: ["aloo_cassandra_data:/var/lib/cassandra"]
+    healthcheck:
+      test: ["CMD-SHELL", "cqlsh -e 'DESCRIBE KEYSPACES' 127.0.0.1 9042 >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 2G
+
+  cassandra-init:
+    image: ${CASSANDRA_IMAGE:-cassandra:5.0}
+    container_name: aloo-cassandra-init
+    profiles: ["full-26", "parent"]
+    restart: "no"
+    networks: [aloo-net]
+    volumes:
+      - ../migrations/cassandra/0001-init.cql:/0001-init.cql:ro
+    command: ["cqlsh", "cassandra-parent", "9042", "-f", "/0001-init.cql"]
+    depends_on:
+      cassandra-parent: { condition: service_healthy }
+
+  # ============================================================
+  # PARENT 2 — SeaweedFS (1 logical system: master/volume/filer/s3)
+  # ============================================================
+  seaweedfs-master:
+    <<: *seaweed-common
+    container_name: aloo-seaweedfs-master
+    command: ["master", "-ip=seaweedfs-master", "-port=9333", "-mdir=/data"]
+    ports: ["${BIND_HOST:-127.0.0.1}:${SEAWEEDFS_MASTER_PORT:-9333}:9333"]
+    volumes: ["aloo_seaweed_master_data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9333/cluster/status >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.15"
+          memory: 128M
+
+  seaweedfs-volume:
+    <<: *seaweed-common
+    container_name: aloo-seaweedfs-volume
+    command: ["volume", "-mserver=seaweedfs-master:9333", "-ip=seaweedfs-volume", "-port=8080", "-dir=/data", "-max=50"]
+    ports: ["${BIND_HOST:-127.0.0.1}:${SEAWEEDFS_VOLUME_PORT:-8080}:8080"]
+    volumes: ["aloo_seaweed_volume_data:/data"]
+    depends_on:
+      seaweedfs-master: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/status >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.2"
+          memory: 192M
+
+  seaweedfs-filer:
+    <<: *seaweed-common
+    container_name: aloo-seaweedfs-filer
+    command: ["filer", "-master=seaweedfs-master:9333", "-ip=seaweedfs-filer", "-port=8888", "-defaultStoreDir=/data"]
+    ports: ["${BIND_HOST:-127.0.0.1}:${SEAWEEDFS_FILER_PORT:-8888}:8888"]
+    volumes: ["aloo_seaweed_filer_data:/data"]
+    depends_on:
+      seaweedfs-master: { condition: service_healthy }
+      seaweedfs-volume: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8888"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.2"
+          memory: 192M
+
+  seaweedfs-s3:
+    <<: *seaweed-common
+    container_name: aloo-seaweedfs-s3
+    command: ["s3", "-filer=seaweedfs-filer:8888", "-ip.bind=0.0.0.0", "-port=8333", "-config=/etc/seaweedfs/s3.json"]
+    ports: ["${BIND_HOST:-127.0.0.1}:${SEAWEEDFS_S3_PORT:-8333}:8333"]
+    volumes:
+      - ./seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
+    depends_on:
+      seaweedfs-filer: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8333"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.15"
+          memory: 128M
+
+  # ============================================================
+  # OPTIONAL APP RUNNER (separate profile; no ephemeral DB disk)
+  # ============================================================
+  aloo-app:
+    image: ${NODE_IMAGE:-node:24-alpine}
+    container_name: aloo-app
+    profiles: ["app"]
+    restart: unless-stopped
+    working_dir: /app
+    networks: [aloo-net]
+    ports: ["${BIND_HOST:-127.0.0.1}:${APP_HEALTH_PORT:-3000}:3000"]
+    volumes:
+      - ..:/app
+      - aloo_app_node_modules:/app/node_modules
+    command: ["sh", "-c", "npm ci && npm run build && npm start"]
+    environment:
+      NODE_ENV: development
+      HEALTH_PORT: "3000"
+      ROUTING_MODE: ${ROUTING_MODE:-legacy}
+      ROUTING_VERSION: ${ROUTING_VERSION:-v1}
+      TOTAL_SLOTS: ${TOTAL_SLOTS:-1024}
+      BOT_TOKEN: ${BOT_TOKEN:-}
+      OWNER_ID: ${OWNER_ID:-}
+      CORE_DATABASE_URL: ${CORE_DATABASE_URL:-}
+      OPS_DATABASE_URL: ${OPS_DATABASE_URL:-}
+      REDIS_URL: ${REDIS_URL:-}
+      REDIS_SHARD_COUNT: "8"
+      REDIS_SHARD_0_URL: redis://redis-0:6379
+      REDIS_SHARD_1_URL: redis://redis-1:6379
+      REDIS_SHARD_2_URL: redis://redis-2:6379
+      REDIS_SHARD_3_URL: redis://redis-3:6379
+      REDIS_SHARD_4_URL: redis://redis-4:6379
+      REDIS_SHARD_5_URL: redis://redis-5:6379
+      REDIS_SHARD_6_URL: redis://redis-6:6379
+      REDIS_SHARD_7_URL: redis://redis-7:6379
+      MONGO_SHARD_COUNT: "8"
+      MONGO_SHARD_0_URI: mongodb://mongo-0:27017/aloo_shard_0?replicaSet=rs-mongo-0
+      MONGO_SHARD_1_URI: mongodb://mongo-1:27017/aloo_shard_1?replicaSet=rs-mongo-1
+      MONGO_SHARD_2_URI: mongodb://mongo-2:27017/aloo_shard_2?replicaSet=rs-mongo-2
+      MONGO_SHARD_3_URI: mongodb://mongo-3:27017/aloo_shard_3?replicaSet=rs-mongo-3
+      MONGO_SHARD_4_URI: mongodb://mongo-4:27017/aloo_shard_4?replicaSet=rs-mongo-4
+      MONGO_SHARD_5_URI: mongodb://mongo-5:27017/aloo_shard_5?replicaSet=rs-mongo-5
+      MONGO_SHARD_6_URI: mongodb://mongo-6:27017/aloo_shard_6?replicaSet=rs-mongo-6
+      MONGO_SHARD_7_URI: mongodb://mongo-7:27017/aloo_shard_7?replicaSet=rs-mongo-7
+      PG_SHARD_COUNT: "8"
+      PG_SHARD_0_URL: postgresql://${POSTGRES_USER:-aloo_dev}:${POSTGRES_PASSWORD:-aloo_dev_pg_change_me}@pg-0:5432/aloo_shard_0?sslmode=disable
+      PG_SHARD_1_URL: postgresql://${POSTGRES_USER:-aloo_dev}:${POSTGRES_PASSWORD:-aloo_dev_pg_change_me}@pg-1:5432/aloo_shard_1?sslmode=disable
+      PG_SHARD_2_URL: postgresql://${POSTGRES_USER:-aloo_dev}:${POSTGRES_PASSWORD:-aloo_dev_pg_change_me}@pg-2:5432/aloo_shard_2?sslmode=disable
+      PG_SHARD_3_URL: postgresql://${POSTGRES_USER:-aloo_dev}:${POSTGRES_PASSWORD:-aloo_dev_pg_change_me}@pg-3:5432/aloo_shard_3?sslmode=disable
+      PG_SHARD_4_URL: postgresql://${POSTGRES_USER:-aloo_dev}:${POSTGRES_PASSWORD:-aloo_dev_pg_change_me}@pg-4:5432/aloo_shard_4?sslmode=disable
+      PG_SHARD_5_URL: postgresql://${POSTGRES_USER:-aloo_dev}:${POSTGRES_PASSWORD:-aloo_dev_pg_change_me}@pg-5:5432/aloo_shard_5?sslmode=disable
+      PG_SHARD_6_URL: postgresql://${POSTGRES_USER:-aloo_dev}:${POSTGRES_PASSWORD:-aloo_dev_pg_change_me}@pg-6:5432/aloo_shard_6?sslmode=disable
+      PG_SHARD_7_URL: postgresql://${POSTGRES_USER:-aloo_dev}:${POSTGRES_PASSWORD:-aloo_dev_pg_change_me}@pg-7:5432/aloo_shard_7?sslmode=disable
+      CASSANDRA_CONTACT_POINTS: cassandra-parent
+      CASSANDRA_PORT: "9042"
+      CASSANDRA_LOCAL_DC: ${CASSANDRA_LOCAL_DC:-dc1}
+      CASSANDRA_KEYSPACE: aloo_parent
+      SEAWEEDFS_S3_ENDPOINT: http://seaweedfs-s3:8333
+      SEAWEEDFS_FILER_URL: http://seaweedfs-filer:8888
+      SEAWEEDFS_BUCKET: ${SEAWEEDFS_BUCKET:-aloo-objects}
+      SEAWEEDFS_ACCESS_KEY_ID: ${SEAWEEDFS_ACCESS_KEY_ID:-ALOO_DEV_ACCESS_KEY_CHANGE_ME}
+      SEAWEEDFS_SECRET_ACCESS_KEY: ${SEAWEEDFS_SECRET_ACCESS_KEY:-ALOO_DEV_SECRET_KEY_CHANGE_ME}
+      TELEGRAM_ARCHIVE_ENABLED: ${TELEGRAM_ARCHIVE_ENABLED:-false}
+      TELEGRAM_ARCHIVE_CHAT_ID: ${TELEGRAM_ARCHIVE_CHAT_ID:-}
+    deploy:
+      resources:
+        limits:
+          cpus: "0.75"
+          memory: 512M
+
+networks:
+  aloo-net:
+    driver: bridge
+
+volumes:
+  aloo_redis_0_data:
+  aloo_redis_1_data:
+  aloo_redis_2_data:
+  aloo_redis_3_data:
+  aloo_redis_4_data:
+  aloo_redis_5_data:
+  aloo_redis_6_data:
+  aloo_redis_7_data:
+  aloo_mongo_0_data:
+  aloo_mongo_1_data:
+  aloo_mongo_2_data:
+  aloo_mongo_3_data:
+  aloo_mongo_4_data:
+  aloo_mongo_5_data:
+  aloo_mongo_6_data:
+  aloo_mongo_7_data:
+  aloo_pg_0_data:
+  aloo_pg_1_data:
+  aloo_pg_2_data:
+  aloo_pg_3_data:
+  aloo_pg_4_data:
+  aloo_pg_5_data:
+  aloo_pg_6_data:
+  aloo_pg_7_data:
+  aloo_cassandra_data:
+  aloo_seaweed_master_data:
+  aloo_seaweed_volume_data:
+  aloo_seaweed_filer_data:
+  aloo_app_node_modules:
