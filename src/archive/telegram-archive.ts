@@ -6,21 +6,93 @@ import { logger } from "../observability/logger";
 // Default 45 MiB stays safely below standard hosted Telegram Bot API (~50 MB) upload limit.
 export const DEFAULT_MAX_CHUNK_BYTES = 45 * 1024 * 1024;
 
+const TELEGRAM_CHAT_ID_RE = /^-?\d+$/;
+const TELEGRAM_BOT_TOKEN_RE = /^\d{5,}:[A-Za-z0-9_-]{20,}$/;
+
+export type ArchiveTokenSource = "archive_env" | "main_bot_env" | "none";
+
+export type ArchiveValidationReason =
+  | "ready"
+  | "disabled_by_env"
+  | "missing_chat_id"
+  | "invalid_chat_id_format"
+  | "missing_bot_token"
+  | "invalid_bot_token_format"
+  | "missing_uploader_or_store";
+
 export interface TelegramArchiveConfig {
   enabled: boolean;
   chatId: string;
+  botToken?: string;
+  tokenSource?: ArchiveTokenSource;
   maxChunkBytes: number;
   requireEncrypted: boolean;
   maxUploadRetries: number;
+}
+
+export interface ArchiveValidationResult {
+  active: boolean;
+  reason: ArchiveValidationReason;
+}
+
+export interface TelegramArchiveSafeStatus {
+  active: boolean;
+  enabledFlag: boolean;
+  reason: ArchiveValidationReason;
+  hasChatId: boolean;
+  hasBotToken: boolean;
+  tokenSource: ArchiveTokenSource;
+  requireEncrypted: boolean;
+  maxChunkBytes: number;
+}
+
+export function resolveArchiveBotToken(
+  env: NodeJS.ProcessEnv = process.env
+): { token: string | undefined; source: ArchiveTokenSource } {
+  const archiveToken = (env.TELEGRAM_ARCHIVE_BOT_TOKEN || "").trim();
+  if (archiveToken) {
+    return { token: archiveToken, source: "archive_env" };
+  }
+  const mainToken = (env.BOT_TOKEN || "").trim();
+  if (mainToken) {
+    return { token: mainToken, source: "main_bot_env" };
+  }
+  return { token: undefined, source: "none" };
+}
+
+export function redactTelegramSecrets(
+  input: string,
+  extraSecrets: Array<string | undefined> = []
+): string {
+  let out = input;
+  const literals = extraSecrets
+    .map((s) => (s || "").trim())
+    .filter((s) => s.length >= 4)
+    .sort((a, b) => b.length - a.length);
+
+  for (const secret of literals) {
+    out = out.split(secret).join("[REDACTED]");
+  }
+
+  return out
+    .replace(/\/bot\d+:[A-Za-z0-9_-]+/gi, "/bot[REDACTED]")
+    .replace(/\b\d{5,}:[A-Za-z0-9_-]{20,}\b/g, "[REDACTED_TOKEN]")
+    .replace(
+      /https?:\/\/(?:t\.me|telegram\.me)\/(?:joinchat\/|\+)[A-Za-z0-9_-]+/gi,
+      "[REDACTED_INVITE_LINK]"
+    );
 }
 
 export function loadTelegramArchiveConfig(
   env: NodeJS.ProcessEnv = process.env
 ): TelegramArchiveConfig {
   const maxChunkRaw = Number.parseInt((env.TELEGRAM_ARCHIVE_MAX_CHUNK_BYTES || "").trim(), 10);
+  const resolved = resolveArchiveBotToken(env);
   return {
     enabled: (env.TELEGRAM_ARCHIVE_ENABLED || "false").trim().toLowerCase() === "true",
     chatId: (env.TELEGRAM_ARCHIVE_CHAT_ID || "").trim(),
+    botToken: resolved.token,
+    tokenSource: resolved.source,
     maxChunkBytes:
       Number.isInteger(maxChunkRaw) && maxChunkRaw > 0
         ? maxChunkRaw
@@ -29,6 +101,33 @@ export function loadTelegramArchiveConfig(
       (env.TELEGRAM_ARCHIVE_REQUIRE_ENCRYPTED || "true").trim().toLowerCase() !== "false",
     maxUploadRetries: 3,
   };
+}
+
+export function validateTelegramArchiveConfig(
+  config: TelegramArchiveConfig,
+  options: { requireBotToken?: boolean } = {}
+): ArchiveValidationResult {
+  if (!config.enabled) {
+    return { active: false, reason: "disabled_by_env" };
+  }
+
+  const chatId = (config.chatId || "").trim();
+  if (!chatId) {
+    return { active: false, reason: "missing_chat_id" };
+  }
+  if (!TELEGRAM_CHAT_ID_RE.test(chatId)) {
+    return { active: false, reason: "invalid_chat_id_format" };
+  }
+
+  const botToken = (config.botToken || "").trim();
+  if (options.requireBotToken && !botToken) {
+    return { active: false, reason: "missing_bot_token" };
+  }
+  if (botToken && !TELEGRAM_BOT_TOKEN_RE.test(botToken)) {
+    return { active: false, reason: "invalid_bot_token_format" };
+  }
+
+  return { active: true, reason: "ready" };
 }
 
 export interface ArchiveManifestRecord {
@@ -211,6 +310,10 @@ export function createTelegramBotApiUploader(params: {
   fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>;
   sleepFn?: (ms: number) => Promise<void>;
 }): TelegramDocumentUploader {
+  const token = params.botToken.trim();
+  if (!token) {
+    throw new Error("Telegram archive bot token is required for Bot API uploads.");
+  }
   const baseUrl = (params.apiBaseUrl ?? "https://api.telegram.org").replace(/\/+$/, "");
   const maxRetries = Math.max(0, params.maxRetries ?? 3);
   const fetchImpl = params.fetchImpl ?? ((url, init) => globalThis.fetch(url, init));
@@ -219,17 +322,27 @@ export function createTelegramBotApiUploader(params: {
 
   return {
     async uploadDocument(req: TelegramUploadRequest): Promise<TelegramUploadResponse> {
+      const secrets = [token, req.chatId];
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         const form = new FormData();
         form.append("chat_id", req.chatId);
         form.append("caption", req.caption);
         form.append("document", bufferToSafeBlob(req.data), req.filename);
 
-        const res = await fetchImpl(`${baseUrl}/bot${params.botToken}/sendDocument`, {
-          method: "POST",
-          body: form,
-          signal: AbortSignal.timeout(60_000),
-        });
+        let res: Response;
+        try {
+          res = await fetchImpl(`${baseUrl}/bot${token}/sendDocument`, {
+            method: "POST",
+            body: form,
+            signal: AbortSignal.timeout(60_000),
+          });
+        } catch (err) {
+          const rawMsg = err instanceof Error ? err.message : String(err);
+          throw new Error(
+            `Telegram archive upload request failed: ${redactTelegramSecrets(rawMsg, secrets)}`
+          );
+        }
+
         const body = (await res.json()) as {
           ok?: boolean;
           description?: string;
@@ -250,9 +363,8 @@ export function createTelegramBotApiUploader(params: {
           continue;
         }
 
-        throw new Error(
-          `Telegram archive upload failed (${res.status}): ${body.description || "unknown_error"}`
-        );
+        const safeDesc = redactTelegramSecrets(body.description || "unknown_error", secrets);
+        throw new Error(`Telegram archive upload failed (${res.status}): ${safeDesc}`);
       }
       throw new Error("Telegram archive upload exhausted retries.");
     },
@@ -261,6 +373,7 @@ export function createTelegramBotApiUploader(params: {
 
 export interface ArchiveUploadResult {
   status: "archived" | "disabled" | "failed";
+  reason?: ArchiveValidationReason;
   archiveId?: string;
   fullSha256?: string;
   chunksUploaded?: number;
@@ -270,24 +383,66 @@ export interface ArchiveUploadResult {
 
 export class TelegramArchiveService {
   private readonly cfg: TelegramArchiveConfig;
+  private readonly tokenSource: ArchiveTokenSource;
   private readonly uploader: TelegramDocumentUploader | null;
   private readonly manifestStore: ArchiveManifestStore | null;
   private readonly nowSec: () => number;
+  private readonly validation: ArchiveValidationResult;
 
   constructor(params: {
     config: TelegramArchiveConfig;
     uploader?: TelegramDocumentUploader | null;
     manifestStore?: ArchiveManifestStore | null;
     nowSec?: () => number;
+    requireBotToken?: boolean;
   }) {
     this.cfg = params.config;
+    this.tokenSource =
+      params.config.tokenSource ??
+      ((params.config.botToken || "").trim() ? "archive_env" : "none");
     this.uploader = params.uploader ?? null;
     this.manifestStore = params.manifestStore ?? null;
     this.nowSec = params.nowSec ?? (() => Math.floor(Date.now() / 1000));
+
+    const requireBotToken = params.requireBotToken ?? (!this.uploader && this.cfg.enabled);
+    const check = validateTelegramArchiveConfig(this.cfg, { requireBotToken });
+    if (check.active && (!this.uploader || !this.manifestStore)) {
+      this.validation = { active: false, reason: "missing_uploader_or_store" };
+    } else {
+      this.validation = check;
+    }
+
+    if (!this.validation.active) {
+      if (this.cfg.enabled) {
+        logger.warn("telegram_archive_disabled_config", {
+          reason: this.validation.reason,
+          hasChatId: Boolean(this.cfg.chatId.trim()),
+          authReady: Boolean((this.cfg.botToken || "").trim()),
+          authSource: this.tokenSource,
+        });
+      } else {
+        logger.info("telegram_archive_disabled", {
+          reason: this.validation.reason,
+        });
+      }
+    }
   }
 
   public isEnabled(): boolean {
-    return this.cfg.enabled && Boolean(this.cfg.chatId);
+    return this.validation.active;
+  }
+
+  public getSafeStatus(): TelegramArchiveSafeStatus {
+    return {
+      active: this.validation.active,
+      enabledFlag: this.cfg.enabled,
+      reason: this.validation.reason,
+      hasChatId: Boolean((this.cfg.chatId || "").trim()),
+      hasBotToken: Boolean((this.cfg.botToken || "").trim()),
+      tokenSource: this.tokenSource,
+      requireEncrypted: this.cfg.requireEncrypted,
+      maxChunkBytes: this.cfg.maxChunkBytes,
+    };
   }
 
   public async archivePayload(params: {
@@ -297,14 +452,14 @@ export class TelegramArchiveService {
     data: Buffer;
     encrypted: boolean;
   }): Promise<ArchiveUploadResult> {
-    if (!this.isEnabled()) {
-      return { status: "disabled" };
+    if (!this.validation.active) {
+      return { status: "disabled", reason: this.validation.reason };
     }
     if (this.cfg.requireEncrypted && !params.encrypted) {
       throw new Error("Refusing unencrypted archive upload while requireEncrypted=true.");
     }
     if (!this.uploader || !this.manifestStore) {
-      throw new Error("TelegramArchiveService missing uploader or manifestStore.");
+      return { status: "disabled", reason: "missing_uploader_or_store" };
     }
 
     const archiveId = `arc_${crypto.randomBytes(10).toString("hex")}`;
@@ -312,6 +467,7 @@ export class TelegramArchiveService {
     const chunks = splitBufferIntoChunks(params.data, this.cfg.maxChunkBytes);
     const manifest: ArchiveManifestRecord[] = [];
     const createdAt = this.nowSec();
+    const secrets = [this.cfg.botToken, this.cfg.chatId];
 
     for (let i = 0; i < chunks.length; i++) {
       const chunk = chunks[i];
@@ -330,12 +486,18 @@ export class TelegramArchiveService {
         `sha256=${chunkSha256.slice(0, 16)}`,
       ].join(" ");
 
-      const uploaded = await this.uploader.uploadDocument({
-        chatId: this.cfg.chatId,
-        filename,
-        caption,
-        data: chunk,
-      });
+      let uploaded: TelegramUploadResponse;
+      try {
+        uploaded = await this.uploader.uploadDocument({
+          chatId: this.cfg.chatId,
+          filename,
+          caption,
+          data: chunk,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new Error(redactTelegramSecrets(msg, secrets));
+      }
 
       const rec: ArchiveManifestRecord = {
         archiveId,
@@ -377,7 +539,10 @@ export class TelegramArchiveService {
     try {
       return await this.archivePayload(params);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = redactTelegramSecrets(
+        err instanceof Error ? err.message : String(err),
+        [this.cfg.botToken, this.cfg.chatId]
+      );
       logger.warn("telegram_archive_failed_nonfatal", {
         sourceName: params.sourceName,
         error: msg,
@@ -385,4 +550,41 @@ export class TelegramArchiveService {
       return { status: "failed", error: msg };
     }
   }
+}
+
+export function createTelegramArchiveServiceFromEnv(params: {
+  env?: NodeJS.ProcessEnv;
+  manifestStore?: ArchiveManifestStore | null;
+  apiBaseUrl?: string;
+  fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>;
+  sleepFn?: (ms: number) => Promise<void>;
+  nowSec?: () => number;
+} = {}): TelegramArchiveService {
+  const config = loadTelegramArchiveConfig(params.env ?? process.env);
+  const check = validateTelegramArchiveConfig(config, { requireBotToken: true });
+  if (!check.active || !params.manifestStore) {
+    return new TelegramArchiveService({
+      config,
+      manifestStore: params.manifestStore ?? null,
+      uploader: null,
+      requireBotToken: true,
+      nowSec: params.nowSec,
+    });
+  }
+
+  const uploader = createTelegramBotApiUploader({
+    botToken: config.botToken!,
+    apiBaseUrl: params.apiBaseUrl,
+    maxRetries: config.maxUploadRetries,
+    fetchImpl: params.fetchImpl,
+    sleepFn: params.sleepFn,
+  });
+
+  return new TelegramArchiveService({
+    config,
+    manifestStore: params.manifestStore,
+    uploader,
+    requireBotToken: true,
+    nowSec: params.nowSec,
+  });
 }

@@ -12,3 +12,4 @@ backups/
 *.passphrase
 
 !.env.docker.example
+!.env.example

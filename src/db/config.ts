@@ -33,6 +33,9 @@ export interface ArchitectureConfig {
   telegramArchive: {
     enabled: boolean;
     chatId: string;
+    chatIdConfigured: boolean;
+    botTokenConfigured: boolean;
+    tokenSource: "archive_env" | "main_bot_env" | "none";
   };
 }
 
@@ -126,10 +129,22 @@ export function loadArchitectureConfig(
       accessKeyId: (env.SEAWEEDFS_ACCESS_KEY_ID || "").trim(),
       secretAccessKey: (env.SEAWEEDFS_SECRET_ACCESS_KEY || "").trim(),
     },
-    telegramArchive: {
-      enabled: (env.TELEGRAM_ARCHIVE_ENABLED || "false").trim().toLowerCase() === "true",
-      chatId: (env.TELEGRAM_ARCHIVE_CHAT_ID || "").trim(),
-    },
+    telegramArchive: (() => {
+      const archiveTok = (env.TELEGRAM_ARCHIVE_BOT_TOKEN || "").trim();
+      const mainTok = (env.BOT_TOKEN || "").trim();
+      const tokenSource: "archive_env" | "main_bot_env" | "none" = archiveTok
+        ? "archive_env"
+        : mainTok
+          ? "main_bot_env"
+          : "none";
+      return {
+        enabled: (env.TELEGRAM_ARCHIVE_ENABLED || "false").trim().toLowerCase() === "true",
+        chatId: (env.TELEGRAM_ARCHIVE_CHAT_ID || "").trim(),
+        chatIdConfigured: Boolean((env.TELEGRAM_ARCHIVE_CHAT_ID || "").trim()),
+        botTokenConfigured: tokenSource !== "none",
+        tokenSource,
+      };
+    })(),
   };
 }
 

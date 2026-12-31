@@ -372,7 +372,7 @@ describe("Architecture Steps 8–9: DDLM & Independent Telegram Archive", () => 
         data: Buffer.from("secret"),
         encrypted: true,
       })
-    ).toEqual({ status: "disabled" });
+    ).toEqual({ status: "disabled", reason: "disabled_by_env" });
 
     const manifestRecords: ArchiveManifestRecord[] = [];
     const uploadedBuffers: Buffer[] = [];

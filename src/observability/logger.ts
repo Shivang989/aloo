@@ -8,6 +8,9 @@ const SENSITIVE_KEY_PATTERNS = [
   /authorization/i,
   /database_url/i,
   /redis_url/i,
+  /telegram_archive_bot_token/i,
+  /telegram_archive_chat_id/i,
+  /bot_token/i,
   /connectionstring/i,
   /api_key/i,
   /apikey/i,
@@ -25,6 +28,8 @@ function redactString(input: string): string {
   return input
     .replace(/(postgres(?:ql)?:\/\/[^:\s/]+:)[^@\s/]+(@)/gi, "$1[REDACTED]$2")
     .replace(/(rediss?:\/\/[^:\s/]*:)[^@\s/]+(@)/gi, "$1[REDACTED]$2")
+    .replace(/\/bot\d+:[A-Za-z0-9_-]+/gi, "/bot[REDACTED]")
+    .replace(/https?:\/\/(?:t\.me|telegram\.me)\/(?:joinchat\/|\+)[A-Za-z0-9_-]+/gi, "[REDACTED_INVITE_LINK]")
     .replace(/(bot\d+:[A-Za-z0-9_-]{10,})/g, "[REDACTED_BOT_TOKEN]")
     .replace(/(\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b)/g, "[REDACTED_ID]")
     .replace(/(\b\d{6}-?[1-4]\d{6}\b)/g, "[REDACTED_ID]");
