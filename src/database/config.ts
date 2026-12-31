@@ -11,7 +11,8 @@ export function buildPostgresPoolConfig(connectionString: string, maxConnections
     connectionString,
     max: maxConnections,
     idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 20_000,
+    keepAlive: true,
     ssl: isLocal ? false : { rejectUnauthorized: false },
   };
 }

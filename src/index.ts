@@ -123,7 +123,7 @@ async function main(): Promise<void> {
 
   startOutboxWorker();
 
-  if (isOpsAvailable()) {
+  if (isOpsAvailable() || Boolean((process.env.OPS_DATABASE_URL || "").trim())) {
     startBroadcastWorker(env.BOT_TOKEN);
   } else {
     logger.warn("broadcast_worker_deferred", {

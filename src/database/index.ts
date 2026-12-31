@@ -15,14 +15,14 @@ export { getCoreDb, withCoreTransaction, getOpsDb, withOpsTransaction, getRedisC
 export const coreCircuit = new CircuitBreaker({
   name: "aloo_core",
   failureThreshold: 3,
-  resetTimeoutMs: 15_000,
+  resetTimeoutMs: 10_000,
   maxHalfOpenProbes: 1,
 });
 
 export const opsCircuit = new CircuitBreaker({
   name: "aloo_ops",
-  failureThreshold: 2,
-  resetTimeoutMs: 30_000,
+  failureThreshold: 5,
+  resetTimeoutMs: 10_000,
   maxHalfOpenProbes: 1,
 });
 
@@ -52,7 +52,7 @@ async function probePostgresWithCircuit(
       maxAttempts: 2,
       baseDelayMs: 100,
       maxDelayMs: 500,
-      attemptTimeoutMs: 4_000,
+      attemptTimeoutMs: 20_000,
       isSafeToRetry: isReadOnlyOrIdempotentNetworkError,
     });
     circuit.recordSuccess();
